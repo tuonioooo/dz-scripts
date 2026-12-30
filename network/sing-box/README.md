@@ -20,6 +20,31 @@
 
 ## 快速开始
 
+### 方式一：直接下载（推荐）
+
+无需安装 Git 或克隆整个仓库。使用 GitHub Raw 文件地址下载当前 2.0.0 版本；固定提交地址可确保下载的脚本与下方 SHA-256 一致。
+
+[直接下载 dz-singbox.sh](https://raw.githubusercontent.com/tuonioooo/dz-scripts/7bc8c6c3d4da675a09faa2b759c3d5868f81172c/network/sing-box/dz-singbox.sh)
+
+```bash
+curl --fail --location --progress-bar \
+  --output dz-singbox.sh \
+  https://raw.githubusercontent.com/tuonioooo/dz-scripts/7bc8c6c3d4da675a09faa2b759c3d5868f81172c/network/sing-box/dz-singbox.sh
+
+# 校验下载文件
+echo '65ee95aad22ef4ccb6bd8664ac2251f6d299e5bbafc183b11bb5f9c7b86a46cc  dz-singbox.sh' | sha256sum -c -
+```
+
+也可使用 wget 单独下载：
+
+```bash
+wget -O dz-singbox.sh https://raw.githubusercontent.com/tuonioooo/dz-scripts/7bc8c6c3d4da675a09faa2b759c3d5868f81172c/network/sing-box/dz-singbox.sh
+```
+
+如需查看后续开发版本，可打开 [main 分支 Raw 文件](https://raw.githubusercontent.com/tuonioooo/dz-scripts/main/network/sing-box/dz-singbox.sh)；其内容会随主分支更新，不一定与当前版本的校验值相同。GitHub Raw 与 GitHub Releases 不同，这里无需先发布 Release。请先检查脚本、校验文件，再执行安装，不建议直接将远程下载内容传给 Shell。
+
+### 方式二：克隆仓库
+
 克隆本仓库后进入脚本目录：
 
 ```bash
