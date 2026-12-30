@@ -1,0 +1,507 @@
+"""Run the same isolated behavior suite against the source or the release."""
+
+import contextlib
+import hashlib
+import io
+import json
+import os
+import runpy
+import socket
+import subprocess
+import sys
+import tempfile
+import unittest
+from contextlib import ExitStack
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
+
+ROOT = Path(__file__).resolve().parents[1]
+SCRIPT = ROOT / "dz-singbox.sh"
+if os.environ.get("DZSB_TEST_BUNDLE") == "1":
+    runpy.run_path(str(SCRIPT))["load_client"]()
+else:
+    sys.path.insert(0, str(ROOT / "src"))
+
+from dzsb import (
+    changes,
+    common,
+    config,
+    context,
+    dashboard,
+    diagnostics,
+    download,
+    environment,
+    installer,
+    node_menu,
+    operations,
+    prompts,
+    protocols,
+    storage,
+    system,
+)
+from dzsb.tun import probe, recovery, trial
+
+URL = "vless://00000000-0000-4000-8000-000000000001@demo.example:443?security=tls&type=tcp"
+
+
+class PortPreflight(unittest.TestCase):
+    """Use real Linux TCP sockets, independently of the systemd test doubles."""
+
+    def test_reuse_after_server_close(self):
+        with socket.create_server(("127.0.0.1", 0)) as server:
+            address = server.getsockname()
+            with socket.create_connection(address, timeout=3) as client:
+                conn, _ = server.accept()
+                with conn:
+                    conn.settimeout(3)
+                    conn.shutdown(socket.SHUT_WR)
+                    self.assertEqual(client.recv(1), b"")
+                    client.shutdown(socket.SHUT_WR)
+                    self.assertEqual(conn.recv(1), b"")
+        # The server initiated close and can still own a TIME_WAIT connection.
+        system.socket_free(address[1])
+
+    def test_live_listener_still_rejected(self):
+        with socket.create_server(("127.0.0.1", 0)) as server:
+            with self.assertRaisesRegex(ValueError, "无法绑定"):
+                system.socket_free(server.getsockname()[1])
+
+
+class TunReadiness(unittest.TestCase):
+    @patch.object(probe.time, "sleep")
+    @patch.object(system, "active", return_value=True)
+    @patch.object(probe, "verify_tun_path", side_effect=[ValueError("not up"), None])
+    def test_listener_before_routes(self, verify, active, sleep):
+        probe.wait_tun_path({})
+        self.assertEqual(verify.call_count, 2)
+        sleep.assert_called_once_with(0.2)
+
+    @patch.object(probe.time, "monotonic", side_effect=[10, 15])
+    @patch.object(probe, "verify_tun_path", side_effect=ValueError("wrong route"))
+    def test_timeout_preserves_route_error(self, verify, monotonic):
+        with self.assertRaisesRegex(ValueError, "wrong route"):
+            probe.wait_tun_path({})
+
+
+class Client(unittest.TestCase):
+    def setUp(self):
+        td = tempfile.TemporaryDirectory()
+        self.addCleanup(td.cleanup)
+        root = Path(td.name)
+        self.a = root / "app"
+        self.unit = root / "test.service"
+        self.live = False
+        self.enabled = False
+        self.resets = []
+        self.out = io.StringIO()
+        out = contextlib.redirect_stdout(self.out)
+        out.__enter__()
+        self.addCleanup(out.__exit__, None, None, None)
+
+        def fake_ctl(*a, **kw):
+            result = ""
+            rc = 0
+            if "LoadState" in a:
+                result = "not-found"
+            elif "FragmentPath" in a:
+                result = str(self.unit)
+            elif "MainPID" in a:
+                result = "42"
+            elif "is-active" in a:
+                result = "active" if self.live else "inactive"
+                rc = 0 if self.live else 3
+            elif "is-enabled" in a:
+                result = "enabled" if self.enabled else "disabled"
+            elif "disable" in a:
+                self.enabled = False
+            elif "enable" in a:
+                self.enabled = True
+            elif "stop" in a:
+                self.live = False
+            return SimpleNamespace(stdout=result, returncode=rc)
+
+        def restart(action="restart"):
+            self.live = True
+            self.resets.append(action)
+
+        def fetch(p):
+            p.write_bytes(b"fake core")
+            return "1.14.1"
+
+        self.stack = ExitStack()
+        self.addCleanup(self.stack.close)
+        self.replace(
+            context, "paths", context.AppPaths(self.a, self.unit, root / "lock", os.geteuid())
+        )
+        self.replace(context, "artifact", SCRIPT)
+        self.replace(system, "ctl", fake_ctl)
+        self.replace(system, "restart_verify", restart)
+        self.replace(system, "socket_free", Mock())
+        self.replace(system, "conflicts", Mock())
+        self.replace(environment, "verify_tools", Mock())
+        self.replace(environment, "preflight", lambda: [])
+        self.replace(environment, "deps", Mock())
+        self.replace(config, "checkcfg", Mock())
+        self.replace(download, "fetch_binary", fetch)
+        self.replace(storage, "boot", lambda: "now")
+        self.replace(diagnostics, "request_test", lambda *a: (True, "HTTP 200"))
+        installer.install()
+
+    def replace(self, module, name, new):
+        return self.stack.enter_context(patch.object(module, name, new))
+
+    def answers(self, *values):
+        it = iter(values)
+        self.stack.enter_context(patch("builtins.input", lambda p: next(it)))
+        self.replace(prompts, "secret", lambda p: next(it))
+
+    def start(self):
+        self.answers("A", "1", URL, "n")
+        node_menu.add_nodes()
+        system.service("start")
+
+    def trial(self, b="now", expired=False):
+        s = storage.readstate()
+        old = storage.current()
+        s.update(mode="global", lit="192.0.2.1", exclude=["127.0.0.0/8"], fallback=old, boot=b)
+        new = config.stage(s)
+        storage.select(new)
+        storage.put(
+            self.a / "pending",
+            json.dumps(
+                dict(boot=b, old=old, new=new, id="a" * 16, deadline=0 if expired else 1e12)
+            ),
+        )
+        return old
+
+    def test_wizard(self):
+        installer.uninstall()
+        self.answers("12345", "y", "y", "first", "1", URL, "n", "y", "y", "y")
+        operations.setup()
+        r = dashboard.status()
+        self.assertEqual(
+            (r["s"]["port"], r["s"]["selected"], r["state"], r["enabled"], r["health"][1]),
+            (12345, "first", "active", "enabled", "ok"),
+        )
+        self.assertNotIn("demo.example", self.out.getvalue())
+        installer.uninstall()
+        self.assertFalse(self.unit.exists() or self.a.exists())
+
+    def test_backup_node(self):
+        self.start()
+        self.answers("A", "B", "1", URL.replace("demo", "other"), "n")
+        node_menu.add_nodes()
+        self.answers("2", "3", "Japan")
+        node_menu.nodes_menu()
+        self.answers("2", "4", "DELETE")
+        node_menu.nodes_menu()
+        self.answers("1", "1")
+        node_menu.nodes_menu()
+        self.assertEqual(self.resets, ["start"])
+        self.assertEqual(list(storage.readstate()["nodes"]), ["A"])
+
+    def test_switch(self):
+        self.start()
+        self.answers("B", "1", URL.replace("demo", "other"), "n")
+        node_menu.add_nodes()
+        self.answers("2", "1", "y")
+        node_menu.nodes_menu()
+        self.assertEqual(self.resets, ["start", "restart"])
+        self.assertEqual(storage.readstate()["selected"], "B")
+
+    def test_edit_and_cancel(self):
+        self.start()
+        self.answers("1", "2", "y", "1", "0")
+        with self.assertRaises(common.Cancel):
+            node_menu.nodes_menu()
+        self.assertEqual(self.resets, ["start"])
+        self.answers("1", "2", "y", "1", URL.replace("demo", "new"))
+        node_menu.nodes_menu()
+        self.assertEqual(storage.readstate()["nodes"]["A"]["server"], "new.example")
+
+    def test_manual(self):
+        self.answers(
+            "x",
+            "1",
+            "invalid host",
+            "demo.example",
+            "70000",
+            "443",
+            "invalid",
+            "00000000-0000-4000-8000-000000000001",
+            "2",
+            "/ws",
+            "",
+            "y",
+            "",
+        )
+        self.assertEqual(node_menu.manual()["transport"]["path"], "/ws")
+
+    def test_bad_link(self):
+        with self.assertRaisesRegex(ValueError, "fp"):
+            protocols.parse_link(URL + "&fp=chrome")
+        with self.assertRaises(ValueError):
+            protocols.parse_link(URL + "&flow=xtls-rprx-vision")
+
+    def test_restore_and_prune(self):
+        self.start()
+        self.answers("1")
+        operations.backups()
+        for i in range(12):
+            changes.apply(dict(storage.readstate(), port=23000 + i))
+        self.assertLessEqual(len(storage.history()), 7)
+        self.answers("3", "CLEAN")
+        operations.backups()
+        self.assertEqual(len(storage.history()), 2)
+        self.answers("2", "1", "RESTORE")
+        operations.backups()
+        self.assertEqual(storage.readstate()["port"], 10808)
+
+    def test_rollback_bad_restart(self):
+        self.start()
+        old = storage.current()
+        self.replace(system, "restart_verify", Mock(side_effect=[ValueError("failure"), None]))
+        with self.assertRaises(ValueError):
+            changes.apply(dict(storage.readstate(), port=20000))
+        self.assertEqual(old, storage.current())
+        self.assertEqual(system.restart_verify.call_count, 2)
+
+    def test_tun_old_boot(self):
+        self.start()
+        old = self.trial("previous")
+        recovery.reconcile()
+        self.assertEqual(old, storage.current())
+        self.assertFalse(storage.pending())
+        self.assertEqual(self.resets, ["start"])
+
+    def test_expiry(self):
+        self.start()
+        old = self.trial(expired=True)
+        recovery.reconcile()
+        self.assertEqual(old, storage.current())
+        self.assertFalse(storage.pending())
+        self.assertEqual(self.resets, ["start", "restart"])
+
+    def test_trial_blocks_writes(self):
+        self.start()
+        self.trial()
+        with self.assertRaises(ValueError):
+            node_menu.add_nodes()
+        with self.assertRaises(ValueError):
+            installer.uninstall()
+        recovery.rollback("b" * 16)
+        self.assertTrue(storage.pending())
+        recovery.recover()
+        self.assertFalse(storage.pending())
+
+    def test_tun_validation_failure(self):
+        self.start()
+        self.replace(probe, "ssh_session", lambda: {"peer": "192.0.2.1"})
+        self.replace(diagnostics, "request_test", lambda *a: (False, "timeout"))
+        self.replace(trial, "change_tun", Mock())
+        self.answers("3", "CONSOLE", "")
+        with self.assertRaises(ValueError):
+            operations.tun_menu()
+        trial.change_tun.assert_not_called()
+
+    def test_core_update_revert(self):
+        self.start()
+
+        def new(p):
+            p.write_bytes(b"new")
+            return "1.14.2"
+
+        self.replace(download, "fetch_binary", new)
+        installer.change_core()
+        self.assertEqual((self.a / "core").read_bytes(), b"new")
+        installer.change_core(True)
+        self.assertEqual((self.a / "core").read_bytes(), b"fake core")
+        installer.checked_meta()
+        installer.uninstall()
+
+    def test_core_failed_update(self):
+        self.start()
+
+        def new(p):
+            p.write_bytes(b"new")
+            return "1.14.2"
+
+        self.replace(download, "fetch_binary", new)
+        self.replace(system, "restart_verify", Mock(side_effect=[ValueError("test"), None]))
+        with self.assertRaises(ValueError):
+            installer.change_core()
+        self.assertEqual((self.a / "core").read_bytes(), b"fake core")
+        installer.checked_meta()
+
+    def test_manager_update_old_format(self):
+        m = installer.checked_meta()
+        (self.a / "manager").write_text("fake old")
+        m.pop("manager_version")
+        m["manager"] = storage.digest(self.a / "manager")
+        storage.put(self.a / "meta", json.dumps(m))
+        installer.update_manager()
+        self.assertEqual((self.a / "manager").read_bytes(), SCRIPT.read_bytes())
+        installer.checked_meta()
+
+    def test_bundle(self):
+        import base64
+
+        self.start()
+        sub = self.a.parent / "nodes"
+        sub.write_bytes(base64.b64encode((URL + "\n" + URL.replace("demo", "alt")).encode()))
+        sub.chmod(0o600)
+        self.answers(str(sub), "Group", "IMPORT")
+        node_menu.import_bundle()
+        self.assertEqual(list(storage.readstate()["nodes"]), ["A", "Group-01", "Group-02"])
+        self.answers("2,3", "DELETE")
+        node_menu.bulk_remove()
+        self.assertEqual(list(storage.readstate()["nodes"]), ["A"])
+        self.assertEqual(self.resets, ["start"])
+        with self.assertRaisesRegex(ValueError, "第 2"):
+            protocols.parse_bundle((URL + "\ntrojan://invalid").encode())
+
+    def test_no_stale_status(self):
+        self.start()
+        self.trial("previous")
+        result = dashboard.status()
+        self.assertIsNone(result["trial"])
+        self.assertEqual(result["s"]["mode"], "local")
+
+    def test_menu_entries(self):
+        dashboard.panel(dashboard.status())
+        self.assertIn("12 订阅文件", self.out.getvalue())
+        self.assertLessEqual(len(self.out.getvalue().splitlines()), 23)
+
+    def test_uninstalled_menu(self):
+        installer.uninstall()
+        dashboard.dispatch("8", None)
+        self.assertIn("请先选择", self.out.getvalue())
+
+    def test_port_conflict(self):
+        self.replace(system, "socket_free", Mock(side_effect=[ValueError("occupied"), None]))
+        self.answers("10808", "12345")
+        self.assertEqual(node_menu.pick_port(10808), 12345)
+
+    def test_unknown_file(self):
+        (self.a / "untracked").write_text("preserve")
+        with self.assertRaises(ValueError):
+            installer.uninstall()
+        self.assertTrue(self.unit.exists())
+
+    def test_corrupt(self):
+        storage.put(self.a / "meta", "invalid")
+        self.answers("0")
+        with self.assertRaises(common.Leave):
+            dashboard.interactive()
+        self.assertIn("未能正常读取", self.out.getvalue())
+
+    def test_v2_service_identity(self):
+        # Existing installations compare exact unit bytes before any mutation.
+        self.assertEqual(
+            hashlib.sha256(self.unit.read_bytes()).hexdigest(),
+            "12f4582cbbfd0377adcd95d7cfe7d6fafe3be495e28a9d164efa1c151a5a8271",
+        )
+        self.assertEqual(storage.safeget(self.a / "owner"), "dz-sb-client format 1\n")
+
+    def test_reboot_launch_uses_local_fallback(self):
+        self.start()
+        old = self.trial("previous")
+        with patch.object(os, "execv") as launch:
+            recovery.serve()
+            self.assertEqual(launch.call_args.args[1][-1], str(self.a / old / "config.json"))
+
+    def test_expired_trial_cannot_serve(self):
+        self.start()
+        self.trial(expired=True)
+        with patch.object(os, "execv") as launch:
+            with self.assertRaisesRegex(ValueError, "TUN 未获有效授权"):
+                recovery.serve()
+            launch.assert_not_called()
+
+    def test_invalid_recovery_target(self):
+        self.start()
+        self.trial()
+        record = storage.pending()
+        record["old"] = storage.current()
+        storage.put(self.a / "pending", storage.js(record))
+        with self.assertRaisesRegex(ValueError, "回退版本异常"):
+            recovery.recover()
+        self.assertEqual(self.resets, ["start"])
+        self.assertIsNotNone(storage.pending())
+
+    def test_copied_manager(self):
+        p = self.a / "manager"
+        self.assertEqual(p.read_bytes(), SCRIPT.read_bytes())
+        for arg, expected in [
+            ("--version", context.VERSION),
+            ("--preview", "DZ / SING-BOX"),
+            ("--help", "--local"),
+        ]:
+            result = subprocess.run(
+                [str(p), arg], cwd=self.a, capture_output=True, text=True, check=True
+            )
+            self.assertIn(expected, result.stdout)
+
+    def test_no_download_or_ui_for_recovery(self):
+        code = """import sys,runpy
+boot=runpy.run_path(sys.argv[1])['load_client']()
+from dzsb import environment
+from dzsb.tun import recovery
+environment.deps=lambda: None
+recovery.serve=lambda: None
+recovery.recover=lambda: None
+from dzsb import context
+import dataclasses,pathlib
+context.paths=dataclasses.replace(context.paths,root=pathlib.Path.cwd())
+for command in ('--serve','--local'):
+    sys.argv=['manager',command]
+    boot.main()
+assert not {'dzsb.installer','dzsb.dashboard','dzsb.download','dzsb.tun.trial','dzsb.operations'} & sys.modules.keys()
+"""
+        subprocess.run([sys.executable, "-I", "-c", code, str(SCRIPT)], cwd=self.a, check=True)
+
+    def test_stale_edit_rejected(self):
+        before = storage.readstate()
+        changes.apply(dict(before, port=12000))
+        with self.assertRaisesRegex(ValueError, "另一会话"):
+            changes.commit_nodes(before, dict(before, port=12001))
+        self.assertEqual(storage.readstate()["port"], 12000)
+
+    def test_guard_failure_restores_local(self):
+        self.start()
+        old = storage.current()
+        self.replace(
+            probe, "tun_probe", lambda node: ({"peer": "192.0.2.1"}, "eth0", "192.0.2.2", [])
+        )
+        self.replace(probe, "tun_targets", lambda s: [])
+        self.replace(trial, "system_guard", Mock(side_effect=ValueError("timer failed")))
+        with self.assertRaisesRegex(ValueError, "timer failed"):
+            trial.change_tun("global", [], system.instance())
+        self.assertEqual(storage.current(), old)
+        self.assertIsNone(storage.pending())
+
+    def test_trial_requires_new_session(self):
+        self.start()
+        session = dict(
+            peer="192.0.2.1", host="192.0.2.2", port=2000, ssh=22, existing=[["192.0.2.1", 2000]]
+        )
+        self.replace(probe, "tun_probe", lambda node: (session, "eth0", "192.0.2.3", []))
+        self.replace(probe, "tun_targets", lambda s: [])
+        self.replace(trial, "system_guard", Mock())
+        self.replace(probe, "verify_tun_path", Mock())
+        self.replace(probe, "ipj", lambda *a: [{"dev": "eth0"}])
+        self.replace(probe, "ssh_session", lambda: session)
+        trial.change_tun("global", [], system.instance())
+        with self.assertRaisesRegex(ValueError, "独立 SSH"):
+            trial.confirm()
+        self.replace(probe, "ssh_session", lambda: dict(session, port=2001))
+        trial.confirm()
+        self.assertFalse(storage.pending())
+        self.assertEqual(storage.safeget(self.a / "confirmed"), storage.current())
+        recovery.recover()
+        self.assertEqual(storage.readstate()["mode"], "local")
+
+
+if __name__ == "__main__":
+    unittest.main()
