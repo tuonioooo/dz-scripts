@@ -22,23 +22,23 @@
 
 ### 方式一：直接下载（推荐）
 
-无需安装 Git 或克隆整个仓库。使用 GitHub Raw 文件地址下载当前 2.0.0 版本；固定提交地址可确保下载的脚本与下方 SHA-256 一致。
+无需安装 Git 或克隆整个仓库。下方 GitHub Raw 地址固定到 2.1.0 的构建提交，下载后请核对 SHA-256。
 
-[直接下载 dz-singbox.sh](https://raw.githubusercontent.com/tuonioooo/dz-scripts/7bc8c6c3d4da675a09faa2b759c3d5868f81172c/network/sing-box/dz-singbox.sh)
+[直接下载 dz-singbox.sh](https://raw.githubusercontent.com/tuonioooo/dz-scripts/3e3db7bb18462e5cfd74dfd13536ffafe2f13fb0/network/sing-box/dz-singbox.sh)
 
 ```bash
 curl --fail --location --progress-bar \
   --output dz-singbox.sh \
-  https://raw.githubusercontent.com/tuonioooo/dz-scripts/7bc8c6c3d4da675a09faa2b759c3d5868f81172c/network/sing-box/dz-singbox.sh
+  https://raw.githubusercontent.com/tuonioooo/dz-scripts/3e3db7bb18462e5cfd74dfd13536ffafe2f13fb0/network/sing-box/dz-singbox.sh
 
 # 校验下载文件
-echo '65ee95aad22ef4ccb6bd8664ac2251f6d299e5bbafc183b11bb5f9c7b86a46cc  dz-singbox.sh' | sha256sum -c -
+echo '963ccb5c448a13db8d91b8462a7a84498f969de690b714ef652f7f834b3ee0b0  dz-singbox.sh' | sha256sum -c -
 ```
 
 也可使用 wget 单独下载：
 
 ```bash
-wget -O dz-singbox.sh https://raw.githubusercontent.com/tuonioooo/dz-scripts/7bc8c6c3d4da675a09faa2b759c3d5868f81172c/network/sing-box/dz-singbox.sh
+wget -O dz-singbox.sh https://raw.githubusercontent.com/tuonioooo/dz-scripts/3e3db7bb18462e5cfd74dfd13536ffafe2f13fb0/network/sing-box/dz-singbox.sh
 ```
 
 如需查看后续开发版本，可打开 [main 分支 Raw 文件](https://raw.githubusercontent.com/tuonioooo/dz-scripts/main/network/sing-box/dz-singbox.sh)；其内容会随主分支更新，不一定与当前版本的校验值相同。GitHub Raw 与 GitHub Releases 不同，这里无需先发布 Release。请先检查脚本、校验文件，再执行安装，不建议直接将远程下载内容传给 Shell。
@@ -49,7 +49,9 @@ wget -O dz-singbox.sh https://raw.githubusercontent.com/tuonioooo/dz-scripts/7bc
 
 ```bash
 git clone https://github.com/tuonioooo/dz-scripts.git
-cd dz-scripts/network/sing-box
+cd dz-scripts
+git switch --detach 3e3db7bb18462e5cfd74dfd13536ffafe2f13fb0
+cd network/sing-box
 ```
 
 先查看脚本界面、版本和帮助，不安装任何组件：
@@ -72,6 +74,10 @@ sudo bash dz-singbox.sh
 ```bash
 sudo /opt/dz-sb-client/manager
 ```
+
+### 从 2.0.0 升级管理器
+
+先完成上方下载与校验。若正在运行 TUN，请先通过原管理器恢复本地模式。执行 `sudo bash dz-singbox.sh`，选择 **1 安装与更新 → 2 更新管理器**，核对后输入 `UPDATE`。再次运行 `sudo /opt/dz-sb-client/manager --version` 应显示 `2.1.0`。仅更新管理器时保留核心、服务单元、节点和快照，无须卸载或重新安装。
 
 ## 主菜单
 
@@ -137,8 +143,30 @@ sudo /opt/dz-sb-client/manager --disable
 
 升级核心使用菜单 1；升级管理器需运行可信新版脚本，再选择更新管理器。系统文件由本工具专属目录 `/opt/dz-sb-client/` 和 `/etc/systemd/system/dz-sb-client.service` 管理。卸载时进入菜单 9，确认 `UNINSTALL` 后删除本工具自身配置、历史、快照与核心；不卸载系统中其他 sing-box 或依赖。历史和快照可能保留节点凭据，删除节点不等于清除所有历史副本。
 
+## 开发与验证
+
+`dz-singbox.sh` 是提交到仓库的构建产物。维护者在开发分支的 `network/sing-box/` 目录修改 [Python 模块](src/dzsb/)，然后执行以下命令。普通用户无须运行构建器。模块分工、故障恢复约束和发布步骤见 [架构说明](docs/architecture.md)。
+
+```bash
+python3 tools/build.py
+python3 tools/build.py --check
+bash dz-singbox.sh --preview
+sh dz-singbox.sh --help
+
+# 在 Linux 普通用户下运行，使用临时目录和模拟系统服务
+python3 -I tests/test_client.py
+DZSB_TEST_BUNDLE=1 python3 -I tests/test_client.py
+
+# 可选联网检查，使用非 root 用户下载和验证官方核心，仅执行配置检查
+python3 -I tests/check_release.py
+```
+
+构建只使用 Python 标准库。将修改的模块和生成的脚本一同提交。GitHub Actions 重新构建并检查文件是否一致，在 Python 3.9 和 3.13 下分别测试源码及打包版本。CI 不安装系统服务，也不修改主机路由。
+
 ## 版本与验证
 
-当前管理器版本：**2.0.0**。入库时核验原始附件 SHA-256 为 `65ee95aad22ef4ccb6bd8664ac2251f6d299e5bbafc183b11bb5f9c7b86a46cc`，Python 编译与 Shell 启动段语法检查通过。未在真实服务器执行该版本的安装、systemd 服务、远端转发、TUN 或回退；不能视为生产环境验收。建议先在可恢复的 Debian / Ubuntu 测试虚拟机验证。
+管理器 **2.1.0** 保留原有菜单、命令、安装目录和配置格式。分支构建及两套 31 项回归测试已通过 [GitHub Actions](https://github.com/tuonioooo/dz-scripts/actions/runs/52718214349)。在 Ubuntu 22.04 的非特权环境中，使用缓存的 amd64 官方包重新验证签名和摘要，sing-box 1.14.12 通过空配置以及 VMess、VLESS 各三种模式共 7 组配置检查。
+
+尚未在真实服务器验证安装、systemd 启停、远端转发、TUN 接管或断连回退。上线前请在有独立控制台的可恢复虚拟机上验收。
 
 官方项目：[SagerNet/sing-box](https://github.com/SagerNet/sing-box) · [配置文档](https://sing-box.sagernet.org/)

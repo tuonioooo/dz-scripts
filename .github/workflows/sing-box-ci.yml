@@ -37,6 +37,7 @@ jobs:
           bash dz-singbox.sh --preview
           sh dz-singbox.sh --help
           test "$(sh dz-singbox.sh --version)" = "$(python -I dz-singbox.sh --version)"
+          grep -Fq "$(sha256sum dz-singbox.sh | cut -d ' ' -f1)  dz-singbox.sh" README.md
       - name: Test Python package
         run: python -I tests/test_client.py
       - name: Test standalone distribution
