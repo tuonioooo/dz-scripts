@@ -161,7 +161,7 @@ DZSB_TEST_BUNDLE=1 python3 -I tests/test_client.py
 python3 -I tests/check_release.py
 ```
 
-构建只使用 Python 标准库。将修改的模块和生成的脚本一同提交。GitHub Actions 重新构建并检查文件是否一致，在 Python 3.9 和 3.13 下分别测试源码及打包版本。CI 不安装系统服务，也不修改主机路由。
+构建只使用 Python 标准库。开发者可使用 Python 3.11 在 Windows 或 Linux 上构建，客户端运行及集成测试需要 Linux。将修改的模块和生成的脚本一同提交。GitHub Actions 重新构建并检查文件是否一致，在 Python 3.9、3.11 和 3.13 下分别测试源码及打包版本。CI 不安装系统服务，也不修改主机路由。
 
 ## 版本与验证
 
