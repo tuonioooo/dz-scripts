@@ -4,6 +4,7 @@ import ipaddress
 import json
 import os
 import socket
+import time
 from pathlib import Path
 
 from dzsb import common, config, system
@@ -40,6 +41,19 @@ def tun_targets(s):
         ans.append(dict(ip=probe, required=reachable))
     common.req(any(x["required"] for x in ans), "没有可验证的出站地址族。")
     return ans
+
+
+def wait_tun_path(s):
+    """The Mixed listener can accept connections before the kernel installs TUN routes."""
+    deadline = time.monotonic() + 4
+    while True:
+        try:
+            verify_tun_path(s)
+            return
+        except ValueError:
+            if time.monotonic() >= deadline or not system.active():
+                raise
+            time.sleep(0.2)
 
 
 def verify_tun_path(s):

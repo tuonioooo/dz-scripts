@@ -60,7 +60,7 @@ def change_tun(mode, include, verified):
         )
         storage.select(new)
         system.restart_verify()
-        probe.verify_tun_path(s)
+        probe.wait_tun_path(s)
         common.req(
             probe.ipj(
                 str(ipaddress.ip_address(sess["peer"]).version), "route", "get", sess["peer"]

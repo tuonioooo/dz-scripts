@@ -68,6 +68,22 @@ class PortPreflight(unittest.TestCase):
                 system.socket_free(server.getsockname()[1])
 
 
+class TunReadiness(unittest.TestCase):
+    @patch.object(probe.time, "sleep")
+    @patch.object(system, "active", return_value=True)
+    @patch.object(probe, "verify_tun_path", side_effect=[ValueError("not up"), None])
+    def test_listener_before_routes(self, verify, active, sleep):
+        probe.wait_tun_path({})
+        self.assertEqual(verify.call_count, 2)
+        sleep.assert_called_once_with(0.2)
+
+    @patch.object(probe.time, "monotonic", side_effect=[10, 15])
+    @patch.object(probe, "verify_tun_path", side_effect=ValueError("wrong route"))
+    def test_timeout_preserves_route_error(self, verify, monotonic):
+        with self.assertRaisesRegex(ValueError, "wrong route"):
+            probe.wait_tun_path({})
+
+
 class Client(unittest.TestCase):
     def setUp(self):
         td = tempfile.TemporaryDirectory()
