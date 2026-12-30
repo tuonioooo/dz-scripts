@@ -1,0 +1,43 @@
+name: sing-box single-file client
+
+on:
+  push:
+    branches: [main, "refactor/sing-box-*"]
+    paths: ["network/sing-box/**", ".github/workflows/sing-box-ci.yml"]
+  pull_request:
+    paths: ["network/sing-box/**", ".github/workflows/sing-box-ci.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.9", "3.13"]
+    defaults:
+      run:
+        working-directory: network/sing-box
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Check reproducibility and launchers
+        run: |
+          python -I tools/build.py --check
+          python -I tools/build.py
+          git diff --exit-code -- dz-singbox.sh
+          bash dz-singbox.sh --preview
+          sh dz-singbox.sh --help
+          test "$(sh dz-singbox.sh --version)" = "$(python -I dz-singbox.sh --version)"
+      - name: Test Python package
+        run: python -I tests/test_client.py
+      - name: Test standalone distribution
+        run: DZSB_TEST_BUNDLE=1 python -I tests/test_client.py
