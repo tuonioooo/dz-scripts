@@ -24,21 +24,21 @@
 
 无需安装 Git 或克隆整个仓库。下方 GitHub Raw 地址固定到 2.1.0 的构建提交，下载后请核对 SHA-256。
 
-[直接下载 dz-singbox.sh](https://raw.githubusercontent.com/tuonioooo/dz-scripts/601fdc7f2708563de03eff0235beaad2ec757766/network/sing-box/dz-singbox.sh)
+[直接下载 dz-singbox.sh](https://raw.githubusercontent.com/tuonioooo/dz-scripts/4a57d0322df61805a060be71c07f0ada616e2923/network/sing-box/dz-singbox.sh)
 
 ```bash
 curl --fail --location --progress-bar \
   --output dz-singbox.sh \
-  https://raw.githubusercontent.com/tuonioooo/dz-scripts/601fdc7f2708563de03eff0235beaad2ec757766/network/sing-box/dz-singbox.sh
+  https://raw.githubusercontent.com/tuonioooo/dz-scripts/4a57d0322df61805a060be71c07f0ada616e2923/network/sing-box/dz-singbox.sh
 
 # 校验下载文件
-echo '44ba66ef01edb72f515f86e574f06984b6b678c898c8b0ece8b85d06af86b521  dz-singbox.sh' | sha256sum -c -
+echo '9a519c4118ed497ae38203b38a2abb84b10852cc1d7166984186e6d9d89c9e33  dz-singbox.sh' | sha256sum -c -
 ```
 
 也可使用 wget 单独下载：
 
 ```bash
-wget -O dz-singbox.sh https://raw.githubusercontent.com/tuonioooo/dz-scripts/601fdc7f2708563de03eff0235beaad2ec757766/network/sing-box/dz-singbox.sh
+wget -O dz-singbox.sh https://raw.githubusercontent.com/tuonioooo/dz-scripts/4a57d0322df61805a060be71c07f0ada616e2923/network/sing-box/dz-singbox.sh
 ```
 
 如需查看后续开发版本，可打开 [main 分支 Raw 文件](https://raw.githubusercontent.com/tuonioooo/dz-scripts/main/network/sing-box/dz-singbox.sh)；其内容会随主分支更新，不一定与当前版本的校验值相同。GitHub Raw 与 GitHub Releases 不同，这里无需先发布 Release。请先检查脚本、校验文件，再执行安装，不建议直接将远程下载内容传给 Shell。
@@ -50,7 +50,7 @@ wget -O dz-singbox.sh https://raw.githubusercontent.com/tuonioooo/dz-scripts/601
 ```bash
 git clone https://github.com/tuonioooo/dz-scripts.git
 cd dz-scripts
-git switch --detach 601fdc7f2708563de03eff0235beaad2ec757766
+git switch --detach 4a57d0322df61805a060be71c07f0ada616e2923
 cd network/sing-box
 ```
 
@@ -165,7 +165,7 @@ python3 -I tests/check_release.py
 
 ## 版本与验证
 
-管理器 **2.1.0** 保留原有菜单、命令、安装目录和配置格式。源码和发布文件各有 33 项回归测试，包括服务关闭后立即重启以及拒绝占用中的监听端口。在 Ubuntu 22.04 的非特权环境中，使用缓存的 amd64 官方包重新验证签名和摘要，sing-box 1.14.12 通过空配置以及 VMess、VLESS 各三种模式共 7 组配置检查。
+管理器 **2.1.0** 保留原有菜单、命令、安装目录和配置格式。源码和发布文件各有 35 项回归测试，包括服务关闭后立即重启以及拒绝占用中的监听端口。在 Ubuntu 22.04 的非特权环境中，使用缓存的 amd64 官方包重新验证签名和摘要，sing-box 1.14.12 通过空配置以及 VMess、VLESS 各三种模式共 7 组配置检查。
 
 尚未在真实服务器验证安装、systemd 启停、远端转发、TUN 接管或断连回退。上线前请在有独立控制台的可恢复虚拟机上验收。
 
