@@ -50,6 +50,9 @@ def conflicts():
 def socket_free(p):
     with socket.socket() as so:
         try:
+            # Match the Linux TCP listener after a server-initiated close.
+            # SO_REUSEADDR tolerates TIME_WAIT without sharing an active listener.
+            so.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
             so.bind(("127.0.0.1", p))
         except OSError:
             raise ValueError(f"127.0.0.1:{p} 无法绑定，请检查占用或修改本地端口。") from None

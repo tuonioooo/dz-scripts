@@ -6,6 +6,7 @@ import io
 import json
 import os
 import runpy
+import socket
 import subprocess
 import sys
 import tempfile
@@ -42,6 +43,29 @@ from dzsb import (
 from dzsb.tun import probe, recovery, trial
 
 URL = "vless://00000000-0000-4000-8000-000000000001@demo.example:443?security=tls&type=tcp"
+
+
+class PortPreflight(unittest.TestCase):
+    """Use real Linux TCP sockets, independently of the systemd test doubles."""
+
+    def test_reuse_after_server_close(self):
+        with socket.create_server(("127.0.0.1", 0)) as server:
+            address = server.getsockname()
+            with socket.create_connection(address, timeout=3) as client:
+                conn, _ = server.accept()
+                with conn:
+                    conn.settimeout(3)
+                    conn.shutdown(socket.SHUT_WR)
+                    self.assertEqual(client.recv(1), b"")
+                    client.shutdown(socket.SHUT_WR)
+                    self.assertEqual(conn.recv(1), b"")
+        # The server initiated close and can still own a TIME_WAIT connection.
+        system.socket_free(address[1])
+
+    def test_live_listener_still_rejected(self):
+        with socket.create_server(("127.0.0.1", 0)) as server:
+            with self.assertRaisesRegex(ValueError, "无法绑定"):
+                system.socket_free(server.getsockname()[1])
 
 
 class Client(unittest.TestCase):
