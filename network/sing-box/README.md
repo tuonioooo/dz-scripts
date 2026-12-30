@@ -167,6 +167,12 @@ python3 -I tests/check_release.py
 
 管理器 **2.1.0** 保留原有菜单、命令、安装目录和配置格式。源码和发布文件各有 35 项回归测试，包括服务关闭后立即重启以及拒绝占用中的监听端口。在 Ubuntu 22.04 的非特权环境中，使用缓存的 amd64 官方包重新验证签名和摘要，sing-box 1.14.12 通过空配置以及 VMess、VLESS 各三种模式共 7 组配置检查。
 
-尚未在真实服务器验证安装、systemd 启停、远端转发、TUN 接管或断连回退。上线前请在有独立控制台的可恢复虚拟机上验收。
+在 [GitHub Actions 云端验收](https://github.com/tuonioooo/dz-scripts/actions/runs/52723397633) 中，使用独立的 Ubuntu 24.04.5 LTS amd64 KVM 客机、systemd 255 和 sing-box 1.14.12 验证了以下操作。
+
+- 通过 SSH 全新安装和卸载，从 2.0.0 原地升级管理器，添加备用节点时保持服务进程不变。
+- 通过独立测试节点分别使用 VLESS 和 VMess，验证 HTTP、SOCKS5 和 HTTPS 响应内容。停止后仍有 7 条 TCP 连接处于 TIME_WAIT 时，可立即启动服务。
+- 验证指定网段和全局 TUN 的内核路由与真实流量、SSH 直连保护、新 SSH 会话确认及手动回退。未确认试用时断开 SSH，120 秒后自动恢复本地代理。已确认全局模式后重启，服务以本地模式自启并通过转发测试。
+
+此次网络验收使用隔离的 IPv4 测试环境，未覆盖 Debian、arm64、原生 IPv6 或生产网络。启用 TUN 前仍须确认带外控制台可登录，并在目标环境测试恢复流程。
 
 官方项目：[SagerNet/sing-box](https://github.com/SagerNet/sing-box) · [配置文档](https://sing-box.sagernet.org/)
