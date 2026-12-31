@@ -43,19 +43,21 @@ git clone --branch main --single-branch https://github.com/tuonioooo/dz-scripts.
 
 看到 `dz-singbox.sh: OK` 后，再在同一目录启动安装向导。下载或校验失败时请停止，不要运行脚本。刷新 [main 最新说明](https://github.com/tuonioooo/dz-scripts/blob/main/network/sing-box/README.md) 后重新复制整段命令，避免混用不同版本的文件和摘要。合并不会自动更新先前已下载的文件。
 
-### 固定安装 v2.2.0（可选）
+### 固定安装 v2.3.0（可选）
 
-需要复现 [已通过云端验收的构建](https://github.com/tuonioooo/dz-scripts/commit/0749132f038396eceafdc3192d4db5c42179b4f4) 时，使用以下固定地址。即使 `main` 后续更新，这段命令仍指向 v2.2.0。
+需要复现 [已通过云端验收的构建](https://github.com/tuonioooo/dz-scripts/commit/de7567c956866a1a852770ceb3f38afb0c0cad9c) 时，使用以下固定地址。即使 `main` 后续更新，这段命令仍指向 v2.3.0。
 
 ```bash
 curl --fail --location --progress-bar -o dz-singbox.sh \
-  https://raw.githubusercontent.com/tuonioooo/dz-scripts/0749132f038396eceafdc3192d4db5c42179b4f4/network/sing-box/dz-singbox.sh &&
-  echo '8a988e634c209769d1cf48f0837794ab86953efecb93638a5064183653b3dda5  dz-singbox.sh' | sha256sum -c -
+  https://raw.githubusercontent.com/tuonioooo/dz-scripts/de7567c956866a1a852770ceb3f38afb0c0cad9c/network/sing-box/dz-singbox.sh &&
+  echo 'aec1bd3c219d8bf198306bd6ff23ed1a7daa6010859d6eb3d21fb35a8d90e5a3  dz-singbox.sh' | sha256sum -c -
 ```
 
 ## 启动安装向导
 
-执行 `sudo bash dz-singbox.sh`，选择 **1 原生部署** 或 **2 Docker**。也可直接使用下方对应命令。任选一种入口执行一次。
+执行 `sudo bash dz-singbox.sh`，选择 **1 原生部署** 或 **2 Docker**。也可直接使用下方对应命令。菜单先显示环境检查结果，再集中列出选项。看到 `请选择 [2]：` 时，直接回车即选 2。没有方括号时请手动选择。输入 `0` 执行菜单注明的返回或退出操作。
+
+SSH 终端默认显示彩色提示。需要纯文本时可运行 `sudo env NO_COLOR=1 bash dz-singbox.sh`。输出重定向或 `TERM=dumb` 时自动关闭颜色。
 
 ### Docker 与 1Panel
 
@@ -73,7 +75,15 @@ sudo bash dz-singbox.sh --native --check
 sudo bash dz-singbox.sh --native
 ```
 
-全新安装选 **1 安装客户端**。已有原生 2.0 或 2.1 的用户选 **1 安装与更新 → 2 更新管理器**。参阅 [依赖安装、节点管理、SSH 转发、升级与回退](docs/native.md)。
+全新安装选 **1 安装客户端**。已有原生 2.0、2.1 或 2.2 的用户选 **1 安装与更新 → 2 更新管理器**。参阅 [依赖安装、节点管理、SSH 转发、升级与回退](docs/native.md)。
+
+### 添加第一个节点
+
+1. 选择 **1 导入节点分享链接**（默认）。在客户端复制一条完整的 `vmess://` 或 `vless://` 链接，粘贴后按回车。输入时屏幕保持空白，链接在本地解析。在线订阅地址不能直接粘贴到这里。只有服务器参数时选 **2 手动填写节点参数**。
+2. 预览会显示节点名称、协议、端口和 TLS 设置，隐藏服务器地址、UUID 和路径。名称可能来自链接备注，会显示在管理菜单中。可选 **2 修改节点名称**，再选 **1 确认使用此节点**。
+3. 若解析失败，按提示检查字段，可直接重新粘贴、改为手动填写或查看支持的格式。请勿在反馈中附上真实链接。
+
+VMess 分享链接使用 Base64 编码的 JSON，要求 `aid=0`。启用 TLS 时支持 `fp=chrome` 等浏览器指纹，`alpn` 可用逗号分隔或数组，允许 `h2`、`http/1.1`、`h3`。可省略 `insecure` 或设为 `0`、`false`。要求跳过证书校验的链接会被拒绝。
 
 ### 历史版本
 
@@ -100,6 +110,8 @@ python3 -I tests/check_release.py
 构建只使用 Python 标准库。开发者可使用 Python 3.11 在 Windows 或 Linux 上构建，客户端运行及集成测试需要 Linux。将修改的模块和生成的脚本一同提交。GitHub Actions 重新构建并检查文件是否一致，在 Python 3.9、3.11 和 3.13 下分别测试源码及打包版本。Docker 实机验收单独在一次性 GitHub 托管运行器上执行。
 
 ## 版本与验证
+
+**2.3.0** 在 WSL Ubuntu 22.04 上通过源码和单文件各 49 项测试，覆盖彩色与纯文本菜单、镜像默认值、录入返回、隐藏敏感字段和 VMess 参数校验。[云端 Ubuntu 24.04 验收记录](https://github.com/tuonioooo/dz-scripts/actions/runs/52962442265) 包含 Python 3.9、3.11、3.13 及 Docker 实机测试。宿主机 Python 被屏蔽，使用两个指定镜像和外部网络。VLESS 与 VMess WebSocket + TLS 测试节点均通过 HTTP 和 SOCKS5 请求。VMess 测试使用临时证书和独立测试节点，验证 `fp=chrome`、`insecure=0` 和 `alpn=http/1.1`。本次未在真实 1Panel、arm64、生产节点或原生 TUN 网络中复测。
 
 **2.2.0** 在 WSL Ubuntu 22.04 上通过源码和单文件各 41 项隔离测试。[云端 Ubuntu 24.04 验收记录](https://github.com/tuonioooo/dz-scripts/actions/runs/52955990227) 包含 Python 3.9、3.11、3.13 回归测试及 Docker 实机验证。测试在独立挂载命名空间中屏蔽宿主机 Python，使用两个指定 Python 镜像，验证外部网络缺失时拒绝安装、首次部署、切换镜像、端口变更、停启、更新中断恢复及安全卸载。业务容器通过独立 VLESS 测试节点访问隔离站点，HTTP、SOCKS5 在 10808 与 18080 上均返回预期内容。未覆盖真实 1Panel 控制面板、arm64 和生产节点。请勿在业务服务器上执行验收脚本。
 

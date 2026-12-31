@@ -1,10 +1,12 @@
-# sing-box 2.2 开发与恢复路径
+# sing-box 2.3 开发与恢复路径
 
 ## 发布入口
 
 从 `network/sing-box/` 运行 `python3 tools/build.py`。构建器按相对路径排序收集 `src/dzsb/**/*.py`，验证语法和包结构，按 UTF-8、LF 写入启动模板。构建不读取 Git 版本、系统时间、用户配置或服务状态。版本由 `src/dzsb/context.py` 定义。
 
-构建器把 `tools/deployment.sh` 与 `tools/docker.sh` 组合进启动模板。原生入口用 Shell 启动隔离模式下的系统 Python。脚本内的加载器只处理已打包的模块，按需编译，不依赖工作目录，也不解压到共享临时目录。原生安装和升级管理器复制 `context.distribution()` 指向的完整脚本。
+构建器把 `tools/terminal.sh`、`tools/docker.sh` 和 `tools/deployment.sh` 组合进启动模板。原生入口用 Shell 启动隔离模式下的系统 Python。脚本内的加载器只处理已打包的模块，按需编译，不依赖工作目录，也不解压到共享临时目录。原生安装和升级管理器复制 `context.distribution()` 指向的完整脚本。
+
+部署选择和镜像菜单共用 `tools/terminal.sh`，Python 交互共用 `prompts.py`。两种部署都由 `node_menu.py` 处理节点录入、逐项返回和预览。`protocols.parse_named_link()` 将链接备注与节点配置分开，备注经过筛选后才作为建议名称。预览仅显示必要字段，错误信息不包含链接原文。
 
 ## Docker 生命周期
 
