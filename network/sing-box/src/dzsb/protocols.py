@@ -56,6 +56,25 @@ def number_in_range(v, lo, hi, err):
     return v
 
 
+def _ws_path(path):
+    if not isinstance(path, str) or not path:
+        _n_fail("WebSocket 路径应为字符串，例如 /ws。")
+    if re.match(r"[A-Za-z][A-Za-z0-9+.-]*:", path):
+        _n_fail("WebSocket 路径只需填写 /ws 这样的路径，请勿填写完整网址。")
+    # v2rayN may export a WS path without its leading slash.
+    if not path.startswith("/"):
+        path = "/" + path
+    if len(path) > 2048:
+        _n_fail("WebSocket 路径连同开头的 / 不能超过 2048 个字符。")
+    if not path.isascii():
+        _n_fail("WebSocket 路径只支持 ASCII，非 ASCII 字符请先做 URL 编码。")
+    if not path.isprintable() or " " in path:
+        _n_fail("WebSocket 路径不能含空白或控制字符，请检查空格和换行。")
+    if "\\" in path or "#" in path:
+        _n_fail("WebSocket 路径不能包含反斜杠或 #，请核对路径。")
+    return path
+
+
 def manual_node(fields: dict) -> dict:
     if type(fields) is not dict or fields.keys() - {
         "type",
@@ -111,10 +130,7 @@ def manual_node(fields: dict) -> dict:
     if transport not in ("ws", "tcp"):
         _n_fail("仅支持普通 TCP 和 WebSocket。")
     if transport == "ws":
-        path = _n_text(fields.get("path", "/"), 2048, "WebSocket 路径不合法。")
-        if not path.startswith("/") or not path.isascii() or any(c in path for c in ("\\", "#")):
-            _n_fail("WebSocket 路径不合法。")
-        tr = dict(type="ws", path=path)
+        tr = dict(type="ws", path=_ws_path(fields.get("path", "/")))
         if "host" in fields:
             # WS Host header: single DNS/IP authority, no credentials, ports optional.
             h = _n_text(fields["host"], 260, "WebSocket Host 不合法。")

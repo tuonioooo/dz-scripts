@@ -56,6 +56,35 @@ def vmess(**overrides):
 
 
 class ImportFlow(unittest.TestCase):
+    def test_vmess_ws_path_in_docker_config(self):
+        from dzsb import docker_ui
+
+        token = "00000000-0000-4000-8000-000000000001-ws"
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp)
+            for raw in (token, "/" + token):
+                screen = io.StringIO()
+                with patch("builtins.input", side_effect=["", "", ""]), \
+                        patch.object(prompts, "secret", side_effect=[vmess(path=raw)]), \
+                        contextlib.redirect_stdout(screen):
+                    docker_ui.prepare(path, "install")
+                outbound = json.loads((path / "config.json").read_text())["outbounds"][0]
+                self.assertEqual(outbound["transport"]["path"], "/" + token)
+                self.assertNotIn(token, screen.getvalue())
+
+    def test_ws_path_errors_explain_the_field_without_echoing_it(self):
+        for raw, hint in (("wss://private.example/ws", "网址"), ("https://private.example", "网址"),
+                          ("private path", "空白"), ("private\npath", "控制字符"),
+                          ("private#fragment", "#"), ("private\\path", "反斜杠"),
+                          ("private路径", "ASCII"), ("x" * 2048, "2048"), (123, "字符串")):
+            with self.subTest(hint=hint), self.assertRaisesRegex(ValueError, "WebSocket.*" + hint) as err:
+                protocols.parse_link(vmess(path=raw))
+            self.assertNotIn("private", str(err.exception))
+        for raw, expected in (("", "/"), ("/", "/"), ("x" * 2047, "/" + "x" * 2047),
+                              ("dir/token?ed=2048", "/dir/token?ed=2048"),
+                              ("/a%2Fb/X?x=1&y=2", "/a%2Fb/X?x=1&y=2")):
+            self.assertEqual(protocols.parse_link(vmess(path=raw))["transport"]["path"], expected)
+
     def test_sensitive_remarks_never_become_suggested_names(self):
         for name, extra in (("private-token", {"path": "/private-token"}),
                             ("privateHost", {"host": "privateHost"}),

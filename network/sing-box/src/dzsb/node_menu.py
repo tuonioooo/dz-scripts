@@ -148,7 +148,8 @@ def link_input():
 def node_input(existing, replace=None):
     print("需要已有的远程节点。名称会显示在菜单中，请勿用凭据作名称。")
     while True:
-        method = prompts.choose("选择节点录入方式", ("导入节点分享链接", "手动填写节点参数"), "1")
+        method = prompts.choose("选择节点录入方式 · 先选编号，下一步再粘贴链接",
+                                ("导入节点分享链接", "手动填写节点参数"), "1")
         try:
             node, remark = link_input() if method == "1" else (manual(), "")
         except common.Cancel:

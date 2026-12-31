@@ -20,7 +20,7 @@
 
 | 脚本 | 功能 | 状态 |
 | --- | --- | --- |
-| [sing-box 客户端管理脚本](network/sing-box/) | [原生 systemd 安装](network/sing-box/docs/native.md) · [Docker 与 1Panel 安装](network/sing-box/docs/docker.md) | 2.3.0 已通过 [Ubuntu 24.04 Docker 验收](https://github.com/tuonioooo/dz-scripts/actions/runs/52962442265) |
+| [sing-box 客户端管理脚本](network/sing-box/) | [原生 systemd 安装](network/sing-box/docs/native.md) · [Docker 与 1Panel 安装](network/sing-box/docs/docker.md) | 2.3.1 已通过 [Ubuntu 24.04 Docker 验收](https://github.com/tuonioooo/dz-scripts/actions/runs/52965034434) |
 
 每个脚本独立目录存放，包含脚本文件与 `README.md` 使用指南。仓库维护规范见 [AGENTS.md](AGENTS.md)。
 
