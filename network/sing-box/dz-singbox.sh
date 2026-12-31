@@ -81,9 +81,9 @@ begin_stage() {
     stage=$(mktemp -d /opt/.dz-sb-stage.XXXXXXXX)
     trap clean_stage EXIT
     trap 'exit 130' INT TERM HUP
-    # /opt may propagate its setgid bit to all new directories.
-    chmod g-s "$stage"
-    mkdir "$stage/current"
+    # Both setgid and a default ACL on /opt may override umask inheritance.
+    chmod 00700 "$stage"
+    mkdir -m 700 "$stage/current"
 }
 
 lock_docker() {
@@ -103,7 +103,8 @@ inspect_client() {
 
 check_generation() {
     [ -d "$1" ] && [ ! -L "$1" ] &&
-        [ "$(stat -c %u:%a "$1")" = "$admin:700" ] || fail "配置目录权限或类型异常。"
+        [ "$(stat -c %u:%a "$1")" = "$admin:700" ] ||
+        fail "配置目录权限或类型异常，要求 $admin:700，检测到 $(stat -c %u:%a "$1")。"
     for file in state summary port config.json; do
         [ -f "$1/$file" ] && [ ! -L "$1/$file" ] &&
             [ "$(stat -c %u:%a "$1/$file")" = "$admin:600" ] || fail "配置文件归属或权限异常。"
@@ -194,6 +195,7 @@ install_docker() {
     echo "$project" > "$stage/owner"
     echo "$image" > "$stage/image"
     compose_file > "$stage/docker-compose.yml"
+    chmod 600 "$stage/owner" "$stage/image" "$stage/docker-compose.yml"
     lock_docker
     check_network
     inspect_client

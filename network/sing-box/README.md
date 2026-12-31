@@ -7,7 +7,7 @@
 **先核对版本。** 下方旧版下载链接固定在 2.1.0，仅支持原生部署。使用 Docker 请从包含本次修改的版本取出单个 [dz-singbox.sh](dz-singbox.sh)，在服务器执行以下命令。
 
 ```bash
-echo 'a97b0d21e2f6e4f80a47565caa2658473395069dbf33c8a38d10adfbce6afb3c  dz-singbox.sh' | sha256sum -c -
+echo '8a988e634c209769d1cf48f0837794ab86953efecb93638a5064183653b3dda5  dz-singbox.sh' | sha256sum -c -
 bash dz-singbox.sh --version
 sudo bash dz-singbox.sh --docker --check
 sudo bash dz-singbox.sh
