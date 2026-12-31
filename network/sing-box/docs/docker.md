@@ -1,4 +1,4 @@
-# Docker 与 1Panel 安装 · v2.3.0
+# Docker 与 1Panel 安装 · v2.3.1
 
 [返回下载与校验](../README.md#下载与校验) · [原生 systemd 教程](native.md)
 
@@ -129,7 +129,7 @@ sudo /opt/dz-sb-docker/manager
 | 9 | 交互操作 | 卸载 |
 | 0 |  | 退出菜单，继续运行代理 |
 
-**已安装 Docker 版 2.2.0** 的用户可以直接运行校验过的 `sudo bash dz-singbox.sh --docker` 管理现有部署，无需卸载。此操作不会替换原有的 `/opt/dz-sb-docker/manager`。请保留新版脚本，后续需要新版菜单和链接解析时继续从它启动。
+**已安装 Docker 版 2.2.0 或 2.3.0** 的用户可下载并校验 v2.3.1，运行 `sudo bash dz-singbox.sh --docker`，选 **2 添加节点** 后重新导入，无需卸载。此操作不会替换原有的 `/opt/dz-sb-docker/manager`。请保留新版脚本，后续需要新版菜单和链接解析时继续从它启动。
 
 修改生效配置需输入 `APPLY`，运行中的容器会重建。只改别名或添加备用节点不会触发重建。删除当前节点前先切换到另一个节点。重启策略为 `unless-stopped`，手动停止后用 `--start` 恢复。
 
@@ -138,6 +138,8 @@ sudo /opt/dz-sb-docker/manager
 | 现象 | 处理方法 |
 | --- | --- |
 | 找不到 Python 镜像 | 使用 `sudo docker image ls python` 核对完整标签。镜像被清理后，重新拉取或用 `--image` 选择另一镜像 |
+| 粘贴后提示「请输入上方选项编号」 | 先按回车选择导入，出现「节点分享链接（隐藏）」后再粘贴 |
+| 旧版提示「WebSocket 路径不合法」 | 使用 v2.3.1 的脚本重新导入，缺少的开头 `/` 会自动补齐。若仍有报错，按提示检查 Path 字段，详见[节点录入说明](../README.md#添加第一个节点) |
 | 安装后未就绪 | 核对 Compose 插件、外部 bridge 和核心镜像，执行 `sudo /opt/dz-sb-docker/manager --start` |
 | 无法解析 dz-singbox | 检查两个容器是否加入同一 `1panel-network`，确认应用未使用 host 网络 |
 | 代理测试通过，应用仍直连 | 检查应用支持的代理设置、大小写、例外列表和修改后的容器是否已重建 |
