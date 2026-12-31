@@ -93,6 +93,13 @@ docker() {
                 self.assertEqual(r.returncode == 0, success, r.stderr)
                 return r.stderr
 
+            # A setgid /opt propagates its special mode bit to new directories.
+            Path(tmp).chmod(0o2700)
+            execute("""
+begin_stage
+test "$(stat -c %a "$stage")" = 700
+test "$(stat -c %a "$stage/current")" = 700
+""")
             execute("""
 echo "$project" > "$home/owner"
 echo local > "$home/image"

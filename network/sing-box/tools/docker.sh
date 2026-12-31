@@ -79,6 +79,8 @@ begin_stage() {
     stage=$(mktemp -d /opt/.dz-sb-stage.XXXXXXXX)
     trap clean_stage EXIT
     trap 'exit 130' INT TERM HUP
+    # /opt may propagate its setgid bit to all new directories.
+    chmod g-s "$stage"
     mkdir "$stage/current"
 }
 
