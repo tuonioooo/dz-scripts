@@ -48,7 +48,7 @@ def build():
     )
     shell = "\n".join(
         (ROOT / "tools" / name).read_text(encoding="utf-8")
-        for name in ("docker.sh", "deployment.sh")
+        for name in ("terminal.sh", "docker.sh", "deployment.sh")
     )
     template = template.replace("# BOOTSTRAP", shell.replace("@VERSION@", version))
     marker = "# MODULES"

@@ -1,7 +1,100 @@
 #!/bin/sh
 """:"
+# POSIX terminal primitives. Keep prompts readable on plain SSH and redirected output.
+ui_text() {
+    if [ -t 1 ] && [ "${TERM-}" != dumb ] && [ -z "${NO_COLOR+x}" ]; then
+        printf '\033[%sm%s\033[0m' "$1" "$2"
+    else
+        printf '%s' "$2"
+    fi
+}
+
+ui_line() {
+    ui_text "$1" "$2"
+    echo
+}
+
+title() {
+    echo
+    ui_line 96 "$1"
+}
+
+item() {
+    ui_text 94 "  $1. "
+    if [ "$1" = "${3-}" ]; then
+        ui_line 92 "$2 ★ 推荐（默认，回车即可）"
+    elif [ "$1" = 0 ]; then
+        ui_line 90 "$2"
+    elif [ "$1" = 9 ]; then
+        ui_line 91 "$2"
+    else
+        echo "$2"
+    fi
+}
+
+choice_prompt() {
+    ui_text '1;96' "请选择${1:+ [$1]}："
+}
+
+read_choice() {
+    choice_prompt "${1-}"
+    read -r choice || exit 130
+    choice=${choice:-${1-}}
+}
+
+report() {
+    if [ "$2" = yes ]; then
+        ui_line 92 "  [✓] $1 可用"
+    else
+        ui_line 93 "  [!] $1 不可用"
+    fi
+}
+
+deployment_menu() {
+    title "DZ / SING-BOX v$release · 选择部署方式"
+    engine=no; compose_ready=no; network=no; python_ready=no; systemd_ready=no
+    if command -v docker >/dev/null; then
+        docker info --format '{{.ServerVersion}}' >/dev/null 2>&1 && engine=yes
+        docker compose version >/dev/null 2>&1 && compose_ready=yes
+        if [ "$engine" = yes ] &&
+            [ "$(docker network inspect 1panel-network --format '{{.Driver}}' 2>/dev/null)" = bridge ]; then
+            network=yes
+        fi
+    fi
+    if [ -x /usr/bin/python3 ] &&
+        /usr/bin/python3 -I -c 'import sys;sys.exit(sys.version_info < (3,9))'; then
+        python_ready=yes
+    fi
+    if [ -d /run/systemd/system ]; then systemd_ready=yes; fi
+    report "Docker Engine" "$engine"
+    report "Docker Compose" "$compose_ready"
+    report "1panel-network" "$network"
+    report "宿主机 Python 3.9+" "$python_ready"
+    report "systemd" "$systemd_ready"
+    default=
+    if [ "$python_ready" = yes ] && [ "$systemd_ready" = yes ]; then default=1; fi
+    if [ "$network" = yes ] && [ "$compose_ready" = yes ] &&
+        { [ ! -d "$native" ] || [ -d "$home" ] || [ -z "$default" ]; } &&
+        { docker image inspect "$py312" >/dev/null 2>&1 || docker image inspect "$py311" >/dev/null 2>&1; }; then
+        default=2
+    fi
+    echo
+    item 1 "原生部署 · 供宿主机程序使用" "$default"
+    item 2 "Docker 部署 · 供同网容器使用" "$default"
+    item 0 "退出"
+    while :; do
+        read_choice "$default"
+        case $choice in
+            1) mode=native; return ;;
+            2) mode=docker; return ;;
+            0) exit 0 ;;
+            *) ui_line 93 "请输入 1、2 或 0。" ;;
+        esac
+    done
+}
+
 # Host-side Docker adapter. Never forward the daemon socket to a container.
-fail() { echo "[!] $*" >&2; exit 1; }
+fail() { ui_line 91 "[!] $*" >&2; exit 1; }
 
 check_network() {
     driver=$(docker network inspect 1panel-network --format '{{.Driver}}') ||
@@ -10,30 +103,50 @@ check_network() {
 }
 
 images() {
-    count=0
+    first=; second=
     for tag in "$py311" "$py312"; do
         if docker image inspect "$tag" >/dev/null 2>&1; then
-            count=$((count+1))
-            if [ "$count" = 1 ]; then first=$tag; fi
-            echo "$count  $tag"
+            if [ -z "$first" ]; then first=$tag; else second=$tag; fi
         fi
     done
-    [ "$count" != 0 ] || fail "请预先准备 $py311 或 $py312。"
+    [ -n "$first" ] || fail "请先在 1Panel 准备 $py311 或 $py312。"
+    image_options
+}
+
+image_options() {
+    recommended=1
+    if [ -n "$second" ]; then recommended=2; fi
+    item 1 "$first" "$recommended"
+    if [ -n "$second" ]; then item 2 "$second" "$recommended"; fi
+}
+
+image_menu() {
+    title "${1-}选择 Python 运行环境"
+    echo "只列出本机镜像。宿主机无需 Python。"
+    echo "临时管理容器用完即删除，代理继续独立运行。"
+    echo
+    if [ "${3-}" = preview ]; then
+        first=$py311; second=$py312
+        image_options
+    else
+        images
+    fi
+    item 0 "${2:-返回上一步}"
 }
 
 choose_image() {
-    echo "选择本机已有的 Python 镜像（不拉取）"
-    images
-    printf '镜像编号 [1]，0 取消 > '
-    read -r choice || exit 2
-    case ${choice:-1} in
-        1) selected=$first ;;
-        2) [ "$count" = 2 ] || fail "无效编号。"; selected=$py312 ;;
-        0) exit 2 ;;
-        *) fail "无效编号。" ;;
-    esac
+    image_menu "${1-}" "${2-}"
+    while :; do
+        read_choice "$recommended"
+        case "$choice" in
+            1) selected=$first; break ;;
+            2) if [ -n "$second" ]; then selected=$second; break; fi ;;
+            0) exit "${3:-2}" ;;
+        esac
+        ui_line 93 "请输入上方镜像编号，0 返回。"
+    done
     docker run --rm --pull never --network none --read-only --cap-drop ALL \
-        --entrypoint python3 "$selected" -I -c 'import sys; print(sys.version.split()[0])' ||
+        --entrypoint python3 "$selected" -I -c 'import sys; print("Python", sys.version.split()[0])' ||
         fail "无法启动所选 Python 镜像。"
 }
 
@@ -137,9 +250,14 @@ owned_docker() {
 edit_stage() {
     install -m 700 "$bundle" "$stage/manager"
     docker run --rm -it --pull never --read-only --cap-drop ALL --network none \
+        -e NO_COLOR -e "TERM=${TERM:-xterm}" \
         --security-opt no-new-privileges --entrypoint python3 \
         -v "$stage/manager:/manager:ro" -v "$stage/current:/edit" \
         "$image" -I -X utf8 /manager --container-edit "$1"
+    if [ "$1" = install ]; then
+        title "【5/6】校验配置并准备核心"
+        if ! docker image inspect "$core" >/dev/null 2>&1; then docker pull "$core"; fi
+    fi
     check_generation "$stage/current"
     docker run --rm --pull never --read-only --cap-drop ALL --network none \
         -v "$stage/current/config.json:/config.json:ro" "$core" check -c /config.json \
@@ -180,15 +298,17 @@ start_client() {
 }
 
 install_docker() {
-    check_network
-    choose_image
-    image=$selected
-    echo "将写入 $home，使用 $image 和官方核心 $core。"
-    echo "容器 dz-singbox 默认自启。1panel-network 全部成员均可无密码使用代理。"
-    echo "不发布宿主端口，不更改宿主路由。请确认共享网络中的容器均可信。"
-    printf '输入 INSTALL 确认，其他取消 > '
-    read -r answer && [ "$answer" = INSTALL ] || exit 2
-    if ! docker image inspect "$core" >/dev/null 2>&1; then docker pull "$core"; fi
+    while :; do
+        choose_image "【2/6】" "$back_label" 20
+        image=$selected
+        echo "将写入 $home，按需下载官方 sing-box v1.14.12。"
+        echo "容器 dz-singbox 默认自启，不发布宿主端口，不更改宿主路由。"
+        ui_line 93 "1panel-network 全部成员均可无密码使用代理，请确认同网容器可信。"
+        ui_text '1;96' '输入 INSTALL 确认，输入 0 重选镜像：'
+        read -r answer || exit 20
+        [ "$answer" = INSTALL ] && break
+        ui_line 93 "尚未安装，请重新选择镜像。"
+    done
     begin_stage
     edit_stage install
     project=dzsb-$(tr -d '-' < /proc/sys/kernel/random/uuid)
@@ -201,11 +321,13 @@ install_docker() {
     inspect_client
     [ ! -e "$home" ] && [ ! -L "$home" ] || fail "安装目录已存在，未覆盖。"
     mv -T "$stage" "$home"
+    title "【6/6】启动代理并检查容器间连接"
     if ! start_client; then
         echo "未就绪，保留配置供 --start 重试或菜单 9 卸载。" >&2
         exit 1
     fi
-    echo "已安装。再次管理请运行 sudo $home/manager"
+    ui_line 92 "已安装，代理端口可用。选择 7 可测试远端连通性。"
+    echo "再次管理请运行 sudo $home/manager"
 }
 
 revision() {
@@ -287,7 +409,14 @@ uninstall_docker() {
 }
 
 show_status() {
-    echo "DZ / SING-BOX v$release · Docker $status · $image"
+    title "DZ / SING-BOX v$release · Docker"
+    case "$status" in
+        running) ui_line 92 "服务 运行中 (running)" ;;
+        exited) ui_line 93 "服务 已停止 (exited)" ;;
+        missing) ui_line 93 "容器不存在，请选择 5 重建并启动。" ;;
+        *) ui_line 93 "服务状态 $status" ;;
+    esac
+    echo "管理镜像 $image"
     cat "$home/current/summary"
 }
 
@@ -335,14 +464,40 @@ docker_dispatch() {
         return
     fi
     [ -t 0 ] || fail "请从交互终端运行。"
-    if [ ! -e "$home" ]; then (install_docker); fi
+    if [ ! -e "$home" ]; then
+        title "【1/6】检查 Docker 和共享网络"
+        check_network
+        ui_line 92 "Docker、Compose 和 1panel-network 可用。"
+        back_label="取消安装"
+        if [ "$from_menu" = yes ]; then back_label="返回部署方式"; fi
+        while :; do
+            set +e
+            (set -e; install_docker)
+            result=$?
+            set -e
+            case "$result" in
+                0) break ;;
+                2) continue ;;
+                20) if [ "$from_menu" = yes ]; then exit 20; fi; return 0 ;;
+                *) exit "$result" ;;
+            esac
+        done
+    fi
     while :; do
         owned_docker
         show_status
-        echo "1 Python 镜像  2 添加节点  3 管理节点  4 端口  5 启动"
-        echo "6 停止  7 HTTPS 测试  8 重启  9 卸载  0 退出"
-        printf '操作 > '
-        read -r choice || return 0
+        echo
+        item 1 "更换 Python 管理镜像"
+        item 2 "添加节点"
+        item 3 "管理与切换节点"
+        item 4 "修改代理端口"
+        item 5 "启动服务"
+        item 6 "停止服务"
+        item 7 "测试 HTTPS 代理"
+        item 8 "重启服务"
+        item 9 "卸载 Docker 客户端"
+        item 0 "退出菜单"
+        read_choice
         case "$choice" in
             1) action=--image ;; 2) action=add ;; 3) action=nodes ;;
             4) action=port ;; 5) action=--start ;; 6) action=--stop ;;
@@ -361,8 +516,6 @@ docker_dispatch() {
 }
 
 docker_main() {
-    py311=python:3.11.12-slim-bookworm
-    py312=python:3.12.10-slim-bookworm
     docker info --format '{{.ServerVersion}}' >/dev/null || fail "需要本机 Docker Engine 和访问权限。"
     docker compose version >/dev/null || fail "需要 Docker Compose 插件。"
     if [ "$1" = --check ]; then
@@ -378,10 +531,13 @@ docker_main() {
 
 # POSIX bootstrap shared by downloaded bundles and installed managers.
 set -eu
-release='2.2.0'
+release='2.3.0'
 home=/opt/dz-sb-docker
 native=/opt/dz-sb-client
 mode=native
+from_menu=no
+py311=python:3.11.12-slim-bookworm
+py312=python:3.12.10-slim-bookworm
 case ${1-} in
     --native) shift ;;
     --docker) mode=docker; shift ;;
@@ -393,25 +549,21 @@ case ${1-} in
         elif [ "$entry" = "$native/manager" ]; then
             mode=native
         elif [ "$#" = 0 ] && [ -t 0 ]; then
-            echo "DZ / SING-BOX v$release"
-            echo "1 原生部署 / systemd    2 Docker / 1panel-network    0 退出"
-            default=2
-            if [ -d "$native" ] || ! command -v docker >/dev/null; then default=1; fi
-            printf '请选择部署方式 [%s] > ' "$default"
-            read -r answer || exit 0
-            case ${answer:-$default} in
-                1) ;;
-                2) mode=docker ;;
-                0) exit 0 ;;
-                *) echo "无效的部署方式。" >&2; exit 1 ;;
-            esac
-        elif [ ! -x /usr/bin/python3 ] && { [ "${1-}" = --help ] || [ "${1-}" = --check ]; }; then
+            from_menu=yes
+            deployment_menu
+        elif [ ! -x /usr/bin/python3 ] && { [ "${1-}" = --help ] || [ "${1-}" = --check ] || [ "${1-}" = --preview ]; }; then
             mode=docker
         fi ;;
 esac
 if [ "$mode" = docker ]; then
     case ${1-} in
-        --help|-h|--preview)
+        --preview)
+            echo "DZ / SING-BOX v$release · Docker · 1panel-network（示例，未检测本机）"
+            image_menu "【2/6】" "返回部署方式" preview
+            choice_prompt "$recommended"
+            echo
+            exit 0 ;;
+        --help|-h)
             echo "DZ / SING-BOX v$release · Docker Compose · 外部桥接网络 1panel-network"
             echo "sudo bash dz-singbox.sh --docker  安装或管理"
             echo "sudo $home/manager  --status / --start / --stop / --restart / --test"
@@ -424,6 +576,18 @@ if [ "$mode" = docker ]; then
         *) echo "Docker 参数无效，见 --docker --help。" >&2; exit 1 ;;
     esac
     [ "$#" -le 1 ] || exit 1
+    if [ "$from_menu" = yes ]; then
+        set +e
+        (set -e; docker_main "")
+        result=$?
+        set -e
+        case "$result" in
+            0) exit 0 ;;
+            20) exec sh "$0" ;;
+            2) exit 0 ;;
+            *) exit "$result" ;;
+        esac
+    fi
     docker_main "${1-}"
     exit 0
 fi
@@ -532,7 +696,6 @@ import os
 import shutil
 import subprocess
 import sys
-import unicodedata
 from pathlib import Path
 
 
@@ -576,26 +739,6 @@ def run(*args, check=True, timeout=18):
     return r
 
 
-def width(s):
-    return sum(
-        2 if unicodedata.east_asian_width(c) in ("W", "F") else 1
-        for c in s
-        if not unicodedata.combining(c)
-    )
-
-
-def clip(s, n):
-    s = "".join(c for c in s if c.isprintable())
-    if width(s) <= n:
-        return s
-    v = ""
-    for c in s:
-        if width(v + c + "~") > n:
-            break
-        v += c
-    return v + "~"
-
-
 def cols():
     return max(8, min(58, shutil.get_terminal_size((58, 24)).columns))
 
@@ -609,7 +752,8 @@ def colors():
 
 
 def paint(s, key):
-    c = {"accent": "96", "ok": "92", "warn": "93", "bad": "91", "dim": "90", "txt": "0"}[key]
+    c = {"accent": "96", "ok": "92", "warn": "93", "bad": "91", "dim": "90",
+         "txt": "0", "number": "94", "prompt": "1;96"}[key]
     return "\x1b[" + c + "m" + s + "\x1b[0m" if colors() else s
 
 
@@ -802,7 +946,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
 
-VERSION = "2.2.0"
+VERSION = "2.3.0"
 
 
 @dataclass(frozen=True)
@@ -869,24 +1013,18 @@ def status():
 
 def panel(data=None, options=True):
     w = common.cols()
-    rule = "+" + "-" * (w - 2) + "+"
+    rule = "─" * w
 
     def line(t, k="txt"):
-        if w < 35:
-            print(common.paint(t, k))
-            return
-        x = common.clip(t, w - 4)
-        print("| " + common.paint(x, k) + " " * (w - 3 - common.width(x)) + "|")
+        print(common.paint(t, k))
 
-    print(common.paint(rule, "accent"))
-    line("DZ / SING-BOX   ·   Linux SSH   v" + context.VERSION, "accent")
+    line("DZ / SING-BOX v" + context.VERSION + " · 原生部署", "accent")
     if not data:
         line("未安装   ·   本机应用代理优先", "warn")
         if options:
             print(rule)
-            for t in ("1  安装客户端", "2  环境检查", "3  使用说明", "0  退出"):
-                line(t)
-        print(rule)
+            for key, label in (("1", "安装客户端"), ("2", "环境检查"), ("3", "使用说明"), ("0", "退出")):
+                prompts.option(key, label, "1")
         return
     s = data["s"]
     ev = data["state"]
@@ -905,14 +1043,11 @@ def panel(data=None, options=True):
         f"服务 {service_text}    开机自启 {enabled}",
         "ok" if ev == "active" else ("bad" if ev == "failed" else "warn"),
     )
-    line(
-        "配置模式  "
-        + {"local": "本地应用代理", "split": "TUN 指定网段", "global": "TUN 全局"}[s["mode"]]
-    )
+    mode = {"local": "本地应用代理", "split": "TUN 指定网段", "global": "TUN 全局"}[s["mode"]]
     line(f"节点 {s['selected'] or '未选中'}  /  共 {len(s['nodes'])} 个")
     if s["selected"]:
         line("协议 " + node_menu.protocol(s["nodes"][s["selected"]]))
-    line(f"HTTP / SOCKS5   127.0.0.1:{s['port']}")
+    line(f"{mode} · HTTP / SOCKS5 127.0.0.1:{s['port']}")
     msg, key = data["health"]
     line("最近测试  " + msg, key)
     print(rule)
@@ -927,26 +1062,16 @@ def panel(data=None, options=True):
             + " --confirm"
         )
         if options:
-            line("1 刷新   2 立即回退   0 退出（定时器继续）")
+            prompts.option("1", "刷新")
+            prompts.option("2", "立即回退")
+            prompts.option("0", "退出（定时器继续）")
     elif options:
-        rows = [
-            ("1  安装与更新", "2  添加节点"),
-            ("3  节点管理 / 切换", "4  本地代理端口"),
-            ("5  代理模式 / TUN", "6  服务 / 开机自启"),
-            ("7  代理测试与诊断", "8  服务日志"),
-            ("10 配置快照与恢复", "11 使用说明"),
-            ("12 订阅文件 / 批量操作", ""),
-        ]
-        for left, right in rows:
-            if w >= 52:
-                line(left + " " * (26 - common.width(left)) + right)
-            else:
-                line(left)
-                if right:
-                    line(right)
-        line("9  卸载客户端", "warn")
-        line("0  退出")
-    print(rule)
+        labels = ("安装与更新", "添加节点", "节点管理 / 切换", "本地代理端口",
+                  "代理模式 / TUN", "服务 / 开机自启", "代理测试与诊断", "服务日志",
+                  "卸载客户端", "配置快照与恢复", "使用说明", "订阅文件 / 批量操作")
+        for index, label in enumerate(labels, 1):
+            prompts.option(str(index), label, danger=index == 9)
+        prompts.option("0", "退出菜单")
 
 
 def dispatch(k, data):
@@ -966,13 +1091,13 @@ def dispatch(k, data):
         return
     if k == "12":
         changes.local_state()
-        if prompts.choose("1 本地订阅文件 / 2 批量删除", "12") == "1":
+        if prompts.choose("订阅与批量操作", ("本地订阅文件", "批量删除")) == "1":
             node_menu.import_bundle()
         else:
             node_menu.bulk_remove()
         return
     if k == "6":
-        a = prompts.choose("1 启动 / 2 停止 / 3 重启 / 4 开机自启 / 5 取消自启", "12345")
+        a = prompts.choose("服务管理", ("启动", "停止", "重启", "开机自启", "取消自启"))
         operations.service_action(
             {"1": "start", "2": "stop", "3": "restart", "4": "enable", "5": "disable"}[a]
         )
@@ -1000,9 +1125,10 @@ def recovery_menu():
         + " 与 "
         + str(context.paths.unit)
     )
-    k = input("1 重试 / 2 环境检查 / 3 系统服务日志 / 4 紧急回退 / 0 退出 > ").strip()
-    if k == "0":
-        raise common.Leave()
+    try:
+        k = prompts.choose("恢复操作", ("重试", "环境检查", "系统服务日志", "紧急回退"), back="退出")
+    except common.Cancel:
+        raise common.Leave() from None
     if k == "2":
         environment.preflight()
     if k == "3":
@@ -1042,19 +1168,23 @@ def interactive():
                     continue
             else:
                 if data and data["trial"]:
-                    print("选择 > ", end="", flush=True)
+                    print(common.paint("请选择：", "prompt"), end="", flush=True)
                     if not io_select.select([sys.stdin], [], [], 1)[0]:
                         continue
                     k = input().strip()
                 else:
-                    k = input("选择 > ").strip()
+                    k = input(common.paint("请选择：" if data else "请选择 [1]：", "prompt")).strip()
+                    if not data and not k:
+                        k = "1"
                 if k == "0":
                     return
                 if not k:
                     continue
                 try:
                     dispatch(k, data)
-                except (KeyboardInterrupt, common.Cancel):
+                except common.Cancel:
+                    continue
+                except KeyboardInterrupt:
                     common.note("warn", "操作中断，请核对当前状态。")
                 if (data and data["trial"]) or (context.paths.root / "pending").exists():
                     continue
@@ -1179,16 +1309,25 @@ from dzsb import common, config, node_menu, nodes, prompts, storage
 
 
 def edit(state, action):
-    if action in ("install", "port"):
-        old = state["port"]
-        port = prompts.field(f"Mixed 端口 [{old}]，0 取消：", config.port, str(old))
-        state = dict(state, port=port)
-        if action == "port":
-            return state
-    if action in ("install", "add"):
-        common.req(len(state["nodes"]) < nodes.LIMIT, "节点已达上限。")
-        name = node_menu.new_alias(state["nodes"])
-        return nodes.merge(state, {name: node_menu.node_input()})
+    if action in ("install", "port", "add"):
+        while True:
+            if action != "add":
+                old = state["port"]
+                if action == "install":
+                    prompts.heading("【3/6】设置代理端口")
+                print("HTTP 与 SOCKS5 共用此端口，范围 1024–65535。")
+                port = prompts.field(f"Mixed 端口 [{old}]，回车使用默认值，0 返回：", config.port, str(old))
+                state = dict(state, port=port)
+                if action == "port":
+                    return state
+                prompts.heading("【4/6】添加代理节点")
+            common.req(len(state["nodes"]) < nodes.LIMIT, "节点已达上限。")
+            try:
+                name, node = node_menu.node_input(state["nodes"])
+                return nodes.merge(state, {name: node})
+            except common.Cancel:
+                if action != "install":
+                    raise
 
     common.req(action == "nodes", "无效操作。")
     names = list(state["nodes"])
@@ -1196,11 +1335,12 @@ def edit(state, action):
         current = " [当前]" if name == state["selected"] else ""
         print(i, name, node_menu.protocol(state["nodes"][name]) + current)
     name = names[prompts.number(len(names)) - 1]
-    choice = prompts.choose("1 切换 / 2 重填配置 / 3 重命名 / 4 删除", "1234")
+    choice = prompts.choose("节点操作", ("切换", "重填配置", "重命名", "删除"), back="返回主菜单")
     if choice == "1":
         return nodes.select(state, name)
     if choice == "2":
-        return nodes.merge(state, {name: node_menu.node_input()}, replace=True)
+        _, node = node_menu.node_input(state["nodes"], replace=name)
+        return nodes.merge(state, {name: node}, replace=True)
     if choice == "3":
         return nodes.rename(state, name, node_menu.new_alias(state["nodes"]))
     common.req(name != state["selected"], "请先选中另一个节点再删除。")
@@ -1225,8 +1365,10 @@ def run(action):
     common.req(sys.stdin.isatty(), "请在交互终端编辑。")
     try:
         prepare(Path("/edit"), action)
-    except (common.Cancel, EOFError):
+    except common.Cancel:
         raise SystemExit(2) from None
+    except EOFError:
+        raise SystemExit(130) from None
 '''
 
 SOURCES['dzsb.download'] = r'''"""Signed SagerNet package acquisition and extraction."""
@@ -1814,10 +1956,10 @@ def install(local_port=10808):
     with tempfile.TemporaryDirectory(prefix=".dz-sb-install-", dir=context.paths.root.parent) as d:
         work = Path(d) / "app"
         work.mkdir(mode=0o700)
-        print("[2/5] 下载并校验官方 1.14.x 核心…", flush=True)
+        print(common.paint("【2/5】下载并校验官方 1.14.x 核心…", "accent"), flush=True)
         p = work / "core"
         ver = download.fetch_binary(p)
-        print("[3/5] 校验初始配置并注册 systemd 服务…", flush=True)
+        print(common.paint("【3/5】校验初始配置并注册 systemd 服务…", "accent"), flush=True)
         storage.put(work / "manager", context.distribution().read_bytes(), 0o700)
         storage.put(work / "owner", storage.MARK)
         generation = config.stage(dict(config.empty(), port=local_port), p, root=work)
@@ -2045,6 +2187,7 @@ if __name__ == "__main__":
 
 SOURCES['dzsb.node_menu'] = r'''"""Node editor, offline imports and local port prompts."""
 
+import re
 from pathlib import Path
 
 from dzsb import (
@@ -2077,65 +2220,161 @@ def protocol(n):
 
 
 def manual():
-    kind = {"1": "vless", "2": "vmess"}[prompts.choose("协议 1 VLESS / 2 VMess", "12")]
-    f = dict(
-        type=kind,
-        server=prompts.field("节点主机（隐藏）：", protocols.validate_server, hidden=True),
-        server_port=prompts.field(
-            "节点端口：", lambda v: protocols.number_in_range(v, 1, 65535, "端口范围 1–65535。")
-        ),
-    )
+    print("每一步输入 0 返回上一项，隐藏字段不会回显。")
+    fields = {}
 
-    def ident(v):
-        return protocols.manual_node(dict(f, uuid=v))["uuid"]
+    def read(key):
+        if key == "type":
+            return {"1": "vless", "2": "vmess"}[prompts.choose("协议", ("VLESS", "VMess"))]
+        if key == "server":
+            return prompts.field("节点主机（隐藏）：", protocols.validate_server, hidden=True)
+        if key == "server_port":
+            return prompts.field("节点端口：", lambda v: protocols.number_in_range(
+                v, 1, 65535, "端口范围 1–65535。"))
+        if key == "uuid":
+            return prompts.field("UUID（隐藏）：", lambda v: protocols.manual_node(
+                dict(fields, uuid=v))["uuid"], hidden=True)
+        if key == "security":
+            choice = prompts.choose("加密", ("auto", "AES-GCM", "ChaCha20"), "1")
+            return {"1": "auto", "2": "aes-128-gcm", "3": "chacha20-poly1305"}[choice]
+        if key == "transport":
+            return "ws" if prompts.choose("传输", ("TCP", "WebSocket"), "1") == "2" else "tcp"
+        if key == "tls":
+            return prompts.yes("启用 TLS 并校验证书？", True)
+        prompt = {"path": "WS 路径（隐藏，默认 /）：", "host": "WS Host（隐藏，可空）：",
+                  "server_name": "SNI（隐藏，可空）："}[key]
 
-    f["uuid"] = prompts.field("UUID（隐藏）：", ident, hidden=True)
-    if kind == "vmess":
-        f["security"] = {"1": "auto", "2": "aes-128-gcm", "3": "chacha20-poly1305"}[
-            prompts.choose("加密 1 auto（默认）/ 2 AES-GCM / 3 ChaCha20", "123", "1")
-        ]
-    f["transport"] = (
-        "ws" if prompts.choose("传输 1 TCP（默认）/ 2 WebSocket", "12", "1") == "2" else "tcp"
-    )
+        def check(value):
+            if value:
+                protocols.manual_node(dict(fields, **{key: value}))
+            return value
 
-    def optional(key, prompt, default=""):
-        def check(v):
-            if v:
-                protocols.manual_node(dict(f, **{key: v}))
-            return v
+        return prompts.field(prompt, check, "/" if key == "path" else "", True)
 
-        v = prompts.field(prompt, check, default, True)
-        if v:
-            f[key] = v
+    # Recompute the remaining steps after a change of protocol, transport or TLS.
+    history = []
+    while True:
+        steps = ["type", "server", "server_port", "uuid"]
+        if fields.get("type") == "vmess":
+            steps.append("security")
+        steps.append("transport")
+        if fields.get("transport") == "ws":
+            steps.extend(["path", "host"])
+        steps.append("tls")
+        if fields.get("tls"):
+            steps.append("server_name")
+        if len(history) == len(steps):
+            if not fields["tls"]:
+                common.note("warn", "未启用 TLS，请确认与服务端配置一致。")
+            return protocols.manual_node(fields)
+        key = steps[len(history)]
+        try:
+            value = read(key)
+        except common.Cancel:
+            if not history:
+                raise
+            fields.pop(history.pop(), None)
+            continue
+        if value != "":
+            fields[key] = value
+        history.append(key)
 
-    if f["transport"] == "ws":
-        optional("path", "WS 路径（隐藏，默认 /）：", "/")
-        optional("host", "WS Host（隐藏，可空）：")
-    f["tls"] = prompts.yes("启用 TLS 证书校验？", True)
-    if f["tls"]:
-        optional("server_name", "SNI（隐藏，可空）：")
-    else:
-        common.note("warn", "未启用 TLS，请确认与服务端配置一致。")
-    return protocols.manual_node(f)
+
+def suggested_name(remark, node, existing):
+    # Never derive a public label from a server, UUID or URL.
+    name = re.sub(r"\s+", "_", remark.strip())
+    transport = node.get("transport", {})
+    private = [node["server"], node["uuid"], node.get("tls", {}).get("server_name", ""),
+               transport.get("headers", {}).get("Host", ""), transport.get("path", "")]
+    if (not re.fullmatch(r"[\w-]{1,20}", name) or name == "0"
+            or any(name.casefold() in field.casefold() for field in private)
+            or re.fullmatch(r"[0-9a-fA-F]{12,}", name)):
+        name = node["type"].upper()
+    result = name
+    i = 1
+    while result in existing:
+        i += 1
+        result = f"{name[:17]}-{i}"
+    return result
 
 
-def node_input():
-    print("支持 VLESS / VMess（AEAD），TCP / WS，可选 TLS。不支持 Reality、Vision 和 gRPC。")
-    if prompts.choose("1 分享链接（默认）/ 2 手动填写", "12", "1") == "2":
-        return manual()
-    return prompts.field(
-        "分享链接（隐藏，仅本机解析，0 返回）：", protocols.parse_link, hidden=True
-    )
+def preview(node, name):
+    tls = node.get("tls", {})
+    prompts.heading("节点预览 · 尚未保存")
+    print("  节点名称  ", name)
+    print("  协议与传输", protocol(node))
+    print("  远端端口  ", node["server_port"])
+    print("  服务器地址、UUID 和路径已隐藏")
+    print("  TLS       ", "校验证书" if tls else "未启用")
+    if "utls" in tls:
+        print("  浏览器指纹", tls["utls"]["fingerprint"])
+    if "alpn" in tls:
+        print("  ALPN      ", ", ".join(tls["alpn"]))
+
+
+def link_input():
+    print("请粘贴单个 vmess:// 或 vless:// 节点，不支持在线订阅网址。")
+    print("粘贴时不回显，按回车解析。输入 0 返回录入方式。")
+    while True:
+        text = prompts.ask("节点分享链接（隐藏）：", True)
+        try:
+            return protocols.parse_named_link(text)
+        except ValueError as exc:
+            common.note("bad", str(exc))
+        while True:
+            action = prompts.choose("没有保存此节点", ("重新粘贴", "手动填写", "查看支持的格式"), "1")
+            if action == "1":
+                break
+            if action == "2":
+                return manual(), ""
+            print("VMess 使用 vmess:// 加 Base64 编码的 JSON，要求 aid=0。")
+            print("VLESS 示例 vless://UUID@服务器:443?security=tls&type=tcp")
+            print("支持 TCP、WebSocket 和普通 TLS，不支持 REALITY、Vision、gRPC。")
+
+
+def node_input(existing, replace=None):
+    print("需要已有的远程节点。名称会显示在菜单中，请勿用凭据作名称。")
+    while True:
+        method = prompts.choose("选择节点录入方式", ("导入节点分享链接", "手动填写节点参数"), "1")
+        try:
+            node, remark = link_input() if method == "1" else (manual(), "")
+        except common.Cancel:
+            continue
+        name = replace or suggested_name(remark, node, existing)
+        while True:
+            preview(node, name)
+            choices = ("确认替换当前配置", "重新录入") if replace else (
+                "确认使用此节点", "修改节点名称", "重新录入")
+            try:
+                choice = prompts.choose("", choices, "" if replace else "1", back="返回录入方式")
+            except common.Cancel:
+                break
+            if choice == "1":
+                return name, node
+            if choice == "2" and not replace:
+                try:
+                    name = new_alias(existing)
+                except common.Cancel:
+                    continue
+            else:
+                break
 
 
 def add_nodes():
     before = changes.local_state()
     s = before
-    print("输入 0 取消。敏感字段不回显，别名将公开显示在菜单上。")
     while True:
         common.req(len(s["nodes"]) < nodes.LIMIT, "节点已达 64 个。")
-        name = new_alias(s["nodes"])
-        obj = node_input()
+        try:
+            name, obj = node_input(s["nodes"])
+        except common.Cancel:
+            if s is before:
+                raise
+            action = prompts.choose("还有已确认的节点未保存", ("保存已确认节点", "继续添加"),
+                                    back="放弃本批并返回主菜单")
+            if action == "1":
+                break
+            continue
         s = nodes.merge(s, {name: obj})
         print("待保存", name, protocol(obj))
         if len(s["nodes"]) == nodes.LIMIT or not prompts.yes("继续添加并一次保存？"):
@@ -2163,7 +2402,7 @@ def nodes_menu():
     if s["mode"] != "local":
         common.note("warn", "TUN 运行时仅可查看，修改前请切回本地模式。")
         return
-    k = prompts.choose("1 切换 / 2 重填配置 / 3 重命名 / 4 删除 / 5 测试当前节点", "12345")
+    k = prompts.choose("节点操作", ("切换", "重填配置", "重命名", "删除", "测试当前节点"), back="返回主菜单")
     if k == "5":
         common.req(n == s["selected"], "仅测试正在使用的节点，请先切换。")
         if prompts.yes("通过当前节点访问 https://example.com/？"):
@@ -2184,7 +2423,8 @@ def nodes_menu():
             and not prompts.yes("更改当前节点将重启服务，继续？")
         ):
             raise common.Cancel()
-        s = nodes.merge(s, {n: node_input()}, replace=True)
+        _, obj = node_input(s["nodes"], replace=n)
+        s = nodes.merge(s, {n: obj}, replace=True)
     elif k == "3":
         name = new_alias(s["nodes"])
         s = nodes.rename(s, n, name)
@@ -2332,7 +2572,7 @@ def backups():
         else None
     )
     print("本机快照：" + ("已保存" if snap else "无") + "。快照和历史包含节点凭据。")
-    k = prompts.choose("1 保存快照 / 2 恢复版本 / 3 清理历史 / 4 删除快照", "1234")
+    k = prompts.choose("配置快照", ("保存快照", "恢复版本", "清理历史", "删除快照"))
     if k == "1":
         if snap:
             prompts.confirm_word("覆盖已有快照", "SAVE")
@@ -2391,7 +2631,7 @@ def test_menu():
     s = storage.readstate()
     common.req(system.active(), "请先启动服务。")
     print("外网测试默认访问 https://example.com/，显示 HTTPS 请求总耗时。")
-    k = prompts.choose("1 本地监听 / 2 SOCKS5 / 3 HTTP / 4 自定网址 / 5 综合检查", "12345")
+    k = prompts.choose("代理测试", ("本地监听", "SOCKS5", "HTTP", "自定网址", "综合检查"))
     if k in ("1", "5"):
         config.checkcfg(context.paths.root / storage.current() / "config.json")
         pid = system.running_owned()
@@ -2444,7 +2684,8 @@ def service_action(action):
 
 
 def setup():
-    print("[1/5] 检查 Debian / Ubuntu 环境，安装目标 " + str(context.paths.root))
+    prompts.heading("【1/5】检查 Debian / Ubuntu 环境")
+    print("安装目标", context.paths.root)
     missing = environment.preflight()
     if missing:
         print("以下操作会修改系统软件包，仅在确认后执行。")
@@ -2460,10 +2701,12 @@ def setup():
     with storage.lock():
         installer.install(p)
     print("再次管理  sudo " + str(context.paths.root / "manager"))
-    if not prompts.yes("[4/5] 立即添加节点？", True):
+    prompts.heading("【4/5】添加代理节点")
+    if not prompts.yes("立即添加节点？", True):
         return
     node_menu.add_nodes()
-    if prompts.yes("[5/5] 启动并验证本地监听？", True):
+    prompts.heading("【5/5】启动与测试")
+    if prompts.yes("启动并验证本地监听？", True):
         service_action("start")
     if prompts.yes("开启开机自启？"):
         service_action("enable")
@@ -2479,7 +2722,7 @@ def updates():
         f"核心 {m['version']}，管理器 {m.get('manager_version', '旧版')}，当前运行脚本 {context.VERSION}"
     )
     print("核心仅更新至兼容的 1.14.x。管理器从当前运行的本地脚本更新。")
-    k = prompts.choose("1 更新核心 / 2 更新管理器 / 3 回退核心 / 4 环境检查", "1234")
+    k = prompts.choose("安装与更新", ("更新核心", "更新管理器", "回退核心", "环境检查"))
     if k == "4":
         environment.preflight()
         return
@@ -2506,7 +2749,7 @@ def tun_menu():
             recovery.recover()
         return
     print("当前为本地应用代理。TUN 仅适用于有带外控制台的专用客户端主机。")
-    m = prompts.choose("2 TUN 指定网段 / 3 TUN 全局", "23")
+    m = prompts.choose("代理模式", ("TUN 指定网段", "TUN 全局"), start=2)
     common.req(system.active() and s["selected"], "请先添加节点并启动服务。")
     common.req(
         probe.ssh_session(),
@@ -2583,6 +2826,7 @@ def secret(p):
 
 
 def ask(prompt, hidden=False):
+    prompt = common.paint(prompt, "prompt")
     value = (secret(prompt) if hidden else input(prompt)).strip()
     if value == "0":
         raise common.Cancel()
@@ -2597,23 +2841,42 @@ def field(prompt, validate, default="", hidden=False):
             common.note("bad", str(exc))
 
 
-def choose(title, keys, default=""):
+def heading(title):
+    print(common.paint("\n" + title, "accent"))
+
+
+def option(key, label, default="", danger=False):
+    color = "bad" if danger else "ok" if key == default else "dim" if key == "0" else "txt"
+    suffix = "（默认，回车即可）" if key == default else ""
+    prefix = "  " + common.paint(key + ".", "number") + " "
+    print(prefix + common.paint(label + suffix, color))
+
+
+def choose(title, labels, default="", *, start=1, back="返回上一步"):
+    keys = [str(i) for i in range(start, start + len(labels))]
+    if title:
+        heading(title)
+    for key, label in zip(keys, labels):
+        option(key, label, default, label.startswith(("删除", "清理")))
+    option("0", back)
+
     def valid(v):
-        common.req(v in tuple(keys), "请选择列出的编号，0 返回。")
+        common.req(v in keys, "请输入上方选项编号。")
         return v
 
-    return field(title + " / 0 返回 > ", valid, default)
+    return field("请选择" + (f" [{default}]" if default else "") + "：", valid, default)
 
 
 def number(n):
+    option("0", "返回上一步")
     return field(
-        "输入编号，0 返回 > ", lambda v: protocols.number_in_range(v, 1, n, "编号超出范围。")
+        "请选择：", lambda v: protocols.number_in_range(v, 1, n, "编号超出范围。")
     )
 
 
 def yes(title, default=False):
     while True:
-        value = ask(title + (" [Y/n] " if default else " [y/N] ")).lower()
+        value = ask(title + (" [Y/n] 回车选是：" if default else " [y/N] 回车选否：")).lower()
         if not value:
             return default
         if value in ("y", "yes", "n", "no"):
@@ -2784,8 +3047,9 @@ def _n_parse_vless(text):
         _n_fail("VLESS 地址应显式包含主机与端口。")
     if re.search(r"%(?![0-9A-Fa-f]{2})", text):
         _n_fail("链接的百分号编码不正确。")
+    remark = ""
     if u.fragment:
-        _n_text(
+        remark = _n_text(
             urllib.parse.unquote(u.fragment, errors="strict"), 256, "节点备注格式不正确。", True
         )
     q = _n_unique(
@@ -2825,7 +3089,33 @@ def _n_parse_vless(text):
         transport=q.get("type", "tcp"),
         tls=q.get("security") == "tls",
     )
-    return _n_ws_tls(f, q.get("path", ""), q.get("host", ""), q.get("sni", ""))
+    return _n_ws_tls(f, q.get("path", ""), q.get("host", ""), q.get("sni", "")), remark
+
+
+def _vmess_tls(node, data):
+    # Never turn a share link into permission to bypass certificate verification.
+    flag = data.get("insecure", False)
+    if not (flag is False or type(flag) is int and flag == 0 or flag in ("0", "false")):
+        _n_fail("VMess insecure 仅接受 0 或 false，请使用启用证书校验的节点。")
+    fp = data.get("fp", "")
+    alpn = data.get("alpn", "")
+    if fp == "" and alpn in ("", []):
+        return
+    if "tls" not in node:
+        _n_fail("VMess fp 和 alpn 需要 tls=tls，请核实节点的 TLS 设置。")
+    if fp != "":
+        if fp not in ("chrome", "firefox", "safari", "edge", "ios", "android",
+                      "360", "qq", "random", "randomized"):
+            _n_fail("VMess fp 不受支持，请检查浏览器指纹（如 chrome、firefox、safari）。")
+        node["tls"]["utls"] = dict(enabled=True, fingerprint=fp)
+    if alpn not in ("", []):
+        if isinstance(alpn, str):
+            alpn = [part.strip() for part in alpn.split(",")]
+        if (not isinstance(alpn, list) or len(alpn) > 3
+                or any(p not in ("h2", "http/1.1", "h3") for p in alpn)
+                or len(set(alpn)) != len(alpn)):
+            _n_fail("VMess alpn 请使用不重复的 h2、http/1.1 或 h3，以逗号分隔或使用数组。")
+        node["tls"]["alpn"] = alpn
 
 
 def _n_parse_vmess(text):
@@ -2836,7 +3126,9 @@ def _n_parse_vmess(text):
         _n_fail("VMess 链接 Base64 字符集混用。")
     data = base64.b64decode(raw + "=" * (-len(raw) % 4), altchars=b"-_", validate=True)
     v = json.loads(data.decode("utf-8"), object_pairs_hook=_n_unique)
-    if type(v) is not dict or v.keys() - {
+    if type(v) is not dict:
+        _n_fail("VMess 内容应为单个 JSON 对象。")
+    unknown = v.keys() - {
         "v",
         "ps",
         "add",
@@ -2852,16 +3144,18 @@ def _n_parse_vmess(text):
         "sni",
         "alpn",
         "fp",
-    }:
-        _n_fail("VMess 配置格式无效或含不支持的字段。")
-    if (
-        v.get("v", "2") not in ("2", 2)
-        or v.get("type", "none") not in ("none", "")
-        or v.get("tls", "") not in ("tls", "none", "")
-        or v.get("alpn", "") != ""
-        or v.get("fp", "") != ""
-    ):
-        _n_fail("不支持该 VMess 版本、TLS 扩展或传输伪装。")
+        "insecure",
+    }
+    if unknown:
+        known = unknown & {"allowInsecure", "serviceName", "packetEncoding", "flow", "pbk", "sid"}
+        hint = "、".join(sorted(known)) if known else "未知字段（内容已隐藏）"
+        _n_fail(f"VMess 含不支持的参数 {hint}，请检查分享格式。")
+    if v.get("v", "2") not in ("2", 2):
+        _n_fail("VMess v 仅支持版本 2。")
+    if v.get("type", "none") not in ("none", ""):
+        _n_fail("VMess type 不支持传输伪装。")
+    if v.get("tls", "") not in ("tls", "none", ""):
+        _n_fail("VMess tls 仅支持普通 TLS 或不启用。")
     if v.get("ps", "") != "":
         _n_text(v["ps"], 256, "节点备注格式不正确。", True)
     f = dict(
@@ -2874,16 +3168,20 @@ def _n_parse_vmess(text):
         alter_id=v.get("aid", 0),
         tls=v.get("tls") == "tls",
     )
-    return _n_ws_tls(f, v.get("path", ""), v.get("host", ""), v.get("sni", ""))
+    node = _n_ws_tls(f, v.get("path", ""), v.get("host", ""), v.get("sni", ""))
+    _vmess_tls(node, v)
+    return node, v.get("ps", "")
 
 
-def parse_link(text: str) -> dict:
+def parse_named_link(text: str):
     _n_text(text, 16384, "节点链接有空格、控制字符、过长或为空。")
     try:
         if text.startswith("vless://"):
             return _n_parse_vless(text)
         if text.startswith("vmess://"):
             return _n_parse_vmess(text)
+        if text.startswith(("http://", "https://")):
+            _n_fail("这里需要单个节点，不能导入在线订阅网址。请从客户端复制节点分享链接。")
         _n_fail("仅支持 vless:// 和 vmess:// 节点链接。")
     except _NodeError:
         raise
@@ -2891,6 +3189,10 @@ def parse_link(text: str) -> dict:
         pass
     # Raise outside exception handler; traceback never contains decoder input.
     _n_fail("节点链接解码失败，请检查编码或字段。")
+
+
+def parse_link(text: str) -> dict:
+    return parse_named_link(text)[0]
 
 
 def parse_bundle(raw):

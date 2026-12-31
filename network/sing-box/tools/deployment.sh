@@ -4,6 +4,9 @@ release='@VERSION@'
 home=/opt/dz-sb-docker
 native=/opt/dz-sb-client
 mode=native
+from_menu=no
+py311=python:3.11.12-slim-bookworm
+py312=python:3.12.10-slim-bookworm
 case ${1-} in
     --native) shift ;;
     --docker) mode=docker; shift ;;
@@ -15,25 +18,21 @@ case ${1-} in
         elif [ "$entry" = "$native/manager" ]; then
             mode=native
         elif [ "$#" = 0 ] && [ -t 0 ]; then
-            echo "DZ / SING-BOX v$release"
-            echo "1 原生部署 / systemd    2 Docker / 1panel-network    0 退出"
-            default=2
-            if [ -d "$native" ] || ! command -v docker >/dev/null; then default=1; fi
-            printf '请选择部署方式 [%s] > ' "$default"
-            read -r answer || exit 0
-            case ${answer:-$default} in
-                1) ;;
-                2) mode=docker ;;
-                0) exit 0 ;;
-                *) echo "无效的部署方式。" >&2; exit 1 ;;
-            esac
-        elif [ ! -x /usr/bin/python3 ] && { [ "${1-}" = --help ] || [ "${1-}" = --check ]; }; then
+            from_menu=yes
+            deployment_menu
+        elif [ ! -x /usr/bin/python3 ] && { [ "${1-}" = --help ] || [ "${1-}" = --check ] || [ "${1-}" = --preview ]; }; then
             mode=docker
         fi ;;
 esac
 if [ "$mode" = docker ]; then
     case ${1-} in
-        --help|-h|--preview)
+        --preview)
+            echo "DZ / SING-BOX v$release · Docker · 1panel-network（示例，未检测本机）"
+            image_menu "【2/6】" "返回部署方式" preview
+            choice_prompt "$recommended"
+            echo
+            exit 0 ;;
+        --help|-h)
             echo "DZ / SING-BOX v$release · Docker Compose · 外部桥接网络 1panel-network"
             echo "sudo bash dz-singbox.sh --docker  安装或管理"
             echo "sudo $home/manager  --status / --start / --stop / --restart / --test"
@@ -46,6 +45,18 @@ if [ "$mode" = docker ]; then
         *) echo "Docker 参数无效，见 --docker --help。" >&2; exit 1 ;;
     esac
     [ "$#" -le 1 ] || exit 1
+    if [ "$from_menu" = yes ]; then
+        set +e
+        (set -e; docker_main "")
+        result=$?
+        set -e
+        case "$result" in
+            0) exit 0 ;;
+            20) exec sh "$0" ;;
+            2) exit 0 ;;
+            *) exit "$result" ;;
+        esac
+    fi
     docker_main "${1-}"
     exit 0
 fi

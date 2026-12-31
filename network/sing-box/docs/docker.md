@@ -1,4 +1,4 @@
-# Docker 与 1Panel 安装 · v2.2.0
+# Docker 与 1Panel 安装 · v2.3.0
 
 [返回下载与校验](../README.md#下载与校验) · [原生 systemd 教程](native.md)
 
@@ -42,9 +42,22 @@ sudo bash dz-singbox.sh --docker
 
 也可执行 `sudo bash dz-singbox.sh`，选 **2 Docker**。两种入口使用相同向导，只需安装一次。
 
-1. 选择本机 Python 镜像。脚本会启动一次离线容器检查能否运行 Python，输入 `0` 可取消。
+想先看看菜单，可运行 `bash dz-singbox.sh --docker --preview`。预览使用示例数据，不需要启动 Docker。实际安装时若两个镜像都可用，直接进入 `--docker` 会看到以下选项。
+
+```text
+【2/6】选择 Python 运行环境
+只列出本机镜像。宿主机无需 Python。
+临时管理容器用完即删除，代理继续独立运行。
+
+  1. python:3.11.12-slim-bookworm
+  2. python:3.12.10-slim-bookworm ★ 推荐（默认，回车即可）
+  0. 取消安装
+请选择 [2]：
+```
+
+1. 回车选推荐镜像，或输入编号。只有一个可用时，它会成为默认选项 1。脚本会启动一次离线容器检查 Python。通过部署方式菜单进入时，`0` 返回部署方式。
 2. 核对安装目录、核心镜像和共享范围。确认后输入大写 `INSTALL`。本机缺少核心时自动从 [官方镜像仓库](https://github.com/SagerNet/sing-box/pkgs/container/sing-box) 获取按平台摘要固定的 v1.14.12。
-3. Mixed 端口回车使用 10808。输入节点别名，如 `node01`。选 **1 分享链接** 粘贴单条 VLESS 或 VMess 链接，或选 **2 手动填写**。隐藏字段不回显。
+3. Mixed 端口回车使用 10808。按[节点录入说明](../README.md#添加第一个节点)粘贴单条链接或手动填写，在预览中确认名称和协议。粘贴时不会显示字符。
 4. 安装完成后核对菜单显示 `running` 和 `dz-singbox:10808`。选择 **7 HTTPS 测试**，或用下方命令验证。启动检查只确认端口可连接，HTTPS 测试才会请求外部网站。
 
 ```bash
@@ -115,6 +128,8 @@ sudo /opt/dz-sb-docker/manager
 | 7 | `--test` | 经代理请求 https://example.com/ |
 | 9 | 交互操作 | 卸载 |
 | 0 |  | 退出菜单，继续运行代理 |
+
+**已安装 Docker 版 2.2.0** 的用户可以直接运行校验过的 `sudo bash dz-singbox.sh --docker` 管理现有部署，无需卸载。此操作不会替换原有的 `/opt/dz-sb-docker/manager`。请保留新版脚本，后续需要新版菜单和链接解析时继续从它启动。
 
 修改生效配置需输入 `APPLY`，运行中的容器会重建。只改别名或添加备用节点不会触发重建。删除当前节点前先切换到另一个节点。重启策略为 `unless-stopped`，手动停止后用 `--start` 恢复。
 

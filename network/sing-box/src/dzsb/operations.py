@@ -28,7 +28,7 @@ def backups():
         else None
     )
     print("本机快照：" + ("已保存" if snap else "无") + "。快照和历史包含节点凭据。")
-    k = prompts.choose("1 保存快照 / 2 恢复版本 / 3 清理历史 / 4 删除快照", "1234")
+    k = prompts.choose("配置快照", ("保存快照", "恢复版本", "清理历史", "删除快照"))
     if k == "1":
         if snap:
             prompts.confirm_word("覆盖已有快照", "SAVE")
@@ -87,7 +87,7 @@ def test_menu():
     s = storage.readstate()
     common.req(system.active(), "请先启动服务。")
     print("外网测试默认访问 https://example.com/，显示 HTTPS 请求总耗时。")
-    k = prompts.choose("1 本地监听 / 2 SOCKS5 / 3 HTTP / 4 自定网址 / 5 综合检查", "12345")
+    k = prompts.choose("代理测试", ("本地监听", "SOCKS5", "HTTP", "自定网址", "综合检查"))
     if k in ("1", "5"):
         config.checkcfg(context.paths.root / storage.current() / "config.json")
         pid = system.running_owned()
@@ -140,7 +140,8 @@ def service_action(action):
 
 
 def setup():
-    print("[1/5] 检查 Debian / Ubuntu 环境，安装目标 " + str(context.paths.root))
+    prompts.heading("【1/5】检查 Debian / Ubuntu 环境")
+    print("安装目标", context.paths.root)
     missing = environment.preflight()
     if missing:
         print("以下操作会修改系统软件包，仅在确认后执行。")
@@ -156,10 +157,12 @@ def setup():
     with storage.lock():
         installer.install(p)
     print("再次管理  sudo " + str(context.paths.root / "manager"))
-    if not prompts.yes("[4/5] 立即添加节点？", True):
+    prompts.heading("【4/5】添加代理节点")
+    if not prompts.yes("立即添加节点？", True):
         return
     node_menu.add_nodes()
-    if prompts.yes("[5/5] 启动并验证本地监听？", True):
+    prompts.heading("【5/5】启动与测试")
+    if prompts.yes("启动并验证本地监听？", True):
         service_action("start")
     if prompts.yes("开启开机自启？"):
         service_action("enable")
@@ -175,7 +178,7 @@ def updates():
         f"核心 {m['version']}，管理器 {m.get('manager_version', '旧版')}，当前运行脚本 {context.VERSION}"
     )
     print("核心仅更新至兼容的 1.14.x。管理器从当前运行的本地脚本更新。")
-    k = prompts.choose("1 更新核心 / 2 更新管理器 / 3 回退核心 / 4 环境检查", "1234")
+    k = prompts.choose("安装与更新", ("更新核心", "更新管理器", "回退核心", "环境检查"))
     if k == "4":
         environment.preflight()
         return
@@ -202,7 +205,7 @@ def tun_menu():
             recovery.recover()
         return
     print("当前为本地应用代理。TUN 仅适用于有带外控制台的专用客户端主机。")
-    m = prompts.choose("2 TUN 指定网段 / 3 TUN 全局", "23")
+    m = prompts.choose("代理模式", ("TUN 指定网段", "TUN 全局"), start=2)
     common.req(system.active() and s["selected"], "请先添加节点并启动服务。")
     common.req(
         probe.ssh_session(),

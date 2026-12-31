@@ -19,6 +19,7 @@ def secret(p):
 
 
 def ask(prompt, hidden=False):
+    prompt = common.paint(prompt, "prompt")
     value = (secret(prompt) if hidden else input(prompt)).strip()
     if value == "0":
         raise common.Cancel()
@@ -33,23 +34,42 @@ def field(prompt, validate, default="", hidden=False):
             common.note("bad", str(exc))
 
 
-def choose(title, keys, default=""):
+def heading(title):
+    print(common.paint("\n" + title, "accent"))
+
+
+def option(key, label, default="", danger=False):
+    color = "bad" if danger else "ok" if key == default else "dim" if key == "0" else "txt"
+    suffix = "（默认，回车即可）" if key == default else ""
+    prefix = "  " + common.paint(key + ".", "number") + " "
+    print(prefix + common.paint(label + suffix, color))
+
+
+def choose(title, labels, default="", *, start=1, back="返回上一步"):
+    keys = [str(i) for i in range(start, start + len(labels))]
+    if title:
+        heading(title)
+    for key, label in zip(keys, labels):
+        option(key, label, default, label.startswith(("删除", "清理")))
+    option("0", back)
+
     def valid(v):
-        common.req(v in tuple(keys), "请选择列出的编号，0 返回。")
+        common.req(v in keys, "请输入上方选项编号。")
         return v
 
-    return field(title + " / 0 返回 > ", valid, default)
+    return field("请选择" + (f" [{default}]" if default else "") + "：", valid, default)
 
 
 def number(n):
+    option("0", "返回上一步")
     return field(
-        "输入编号，0 返回 > ", lambda v: protocols.number_in_range(v, 1, n, "编号超出范围。")
+        "请选择：", lambda v: protocols.number_in_range(v, 1, n, "编号超出范围。")
     )
 
 
 def yes(title, default=False):
     while True:
-        value = ask(title + (" [Y/n] " if default else " [y/N] ")).lower()
+        value = ask(title + (" [Y/n] 回车选是：" if default else " [y/N] 回车选否：")).lower()
         if not value:
             return default
         if value in ("y", "yes", "n", "no"):

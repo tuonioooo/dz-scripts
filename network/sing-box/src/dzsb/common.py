@@ -5,7 +5,6 @@ import os
 import shutil
 import subprocess
 import sys
-import unicodedata
 from pathlib import Path
 
 
@@ -49,26 +48,6 @@ def run(*args, check=True, timeout=18):
     return r
 
 
-def width(s):
-    return sum(
-        2 if unicodedata.east_asian_width(c) in ("W", "F") else 1
-        for c in s
-        if not unicodedata.combining(c)
-    )
-
-
-def clip(s, n):
-    s = "".join(c for c in s if c.isprintable())
-    if width(s) <= n:
-        return s
-    v = ""
-    for c in s:
-        if width(v + c + "~") > n:
-            break
-        v += c
-    return v + "~"
-
-
 def cols():
     return max(8, min(58, shutil.get_terminal_size((58, 24)).columns))
 
@@ -82,7 +61,8 @@ def colors():
 
 
 def paint(s, key):
-    c = {"accent": "96", "ok": "92", "warn": "93", "bad": "91", "dim": "90", "txt": "0"}[key]
+    c = {"accent": "96", "ok": "92", "warn": "93", "bad": "91", "dim": "90",
+         "txt": "0", "number": "94", "prompt": "1;96"}[key]
     return "\x1b[" + c + "m" + s + "\x1b[0m" if colors() else s
 
 

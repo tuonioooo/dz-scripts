@@ -147,10 +147,10 @@ def install(local_port=10808):
     with tempfile.TemporaryDirectory(prefix=".dz-sb-install-", dir=context.paths.root.parent) as d:
         work = Path(d) / "app"
         work.mkdir(mode=0o700)
-        print("[2/5] 下载并校验官方 1.14.x 核心…", flush=True)
+        print(common.paint("【2/5】下载并校验官方 1.14.x 核心…", "accent"), flush=True)
         p = work / "core"
         ver = download.fetch_binary(p)
-        print("[3/5] 校验初始配置并注册 systemd 服务…", flush=True)
+        print(common.paint("【3/5】校验初始配置并注册 systemd 服务…", "accent"), flush=True)
         storage.put(work / "manager", context.distribution().read_bytes(), 0o700)
         storage.put(work / "owner", storage.MARK)
         generation = config.stage(dict(config.empty(), port=local_port), p, root=work)
