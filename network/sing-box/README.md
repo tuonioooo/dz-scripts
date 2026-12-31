@@ -1,6 +1,6 @@
 # sing-box Linux 客户端管理脚本 · v2.2.0
 
-通过 SSH 在 Linux 无头服务器上管理 sing-box 客户端。只需下载一个 [dz-singbox.sh](https://raw.githubusercontent.com/tuonioooo/dz-scripts/0749132f038396eceafdc3192d4db5c42179b4f4/network/sing-box/dz-singbox.sh)，无需手工构建。请先准备可用的远端节点。支持 VLESS、VMess AEAD（alterId 为 0）、TCP、WebSocket 和普通 TLS，暂不支持 REALITY、Vision 和 gRPC。
+通过 SSH 在 Linux 无头服务器上管理 sing-box 客户端。只需下载一个 [dz-singbox.sh](https://raw.githubusercontent.com/tuonioooo/dz-scripts/main/network/sing-box/dz-singbox.sh)，无需手工构建。请先准备可用的远端节点。支持 VLESS、VMess AEAD（alterId 为 0）、TCP、WebSocket 和普通 TLS，暂不支持 REALITY、Vision 和 gRPC。
 
 ## 选择部署方式
 
@@ -15,39 +15,43 @@
 
 ## 下载与校验
 
-以下命令在 **Linux 宿主机** 执行。任选一种下载方式。链接固定在 [通过云端验收的构建提交](https://github.com/tuonioooo/dz-scripts/commit/0749132f038396eceafdc3192d4db5c42179b4f4)，三种方式得到同一份脚本。
+在 **Linux 宿主机** 上任选一种方式，完整复制对应的命令块。默认从 `main` 获取脚本，命令会自动核对 SHA-256，无需自己选择提交或比对版本号。请在可写的空目录中执行，避免覆盖旧文件。
 
-### 方式一　curl 单文件下载
+### 方式一　curl 单文件下载（推荐）
 
 ```bash
 curl --fail --location --progress-bar -o dz-singbox.sh \
-  https://raw.githubusercontent.com/tuonioooo/dz-scripts/0749132f038396eceafdc3192d4db5c42179b4f4/network/sing-box/dz-singbox.sh
+  https://raw.githubusercontent.com/tuonioooo/dz-scripts/main/network/sing-box/dz-singbox.sh &&
+  echo '8a988e634c209769d1cf48f0837794ab86953efecb93638a5064183653b3dda5  dz-singbox.sh' | sha256sum -c -
 ```
 
 ### 方式二　wget 单文件下载
 
 ```bash
 wget -O dz-singbox.sh \
-  https://raw.githubusercontent.com/tuonioooo/dz-scripts/0749132f038396eceafdc3192d4db5c42179b4f4/network/sing-box/dz-singbox.sh
+  https://raw.githubusercontent.com/tuonioooo/dz-scripts/main/network/sing-box/dz-singbox.sh &&
+  echo '8a988e634c209769d1cf48f0837794ab86953efecb93638a5064183653b3dda5  dz-singbox.sh' | sha256sum -c -
 ```
 
-### 方式三　Git 获取指定版本
+### 方式三　Git 克隆主分支
 
 ```bash
-git clone https://github.com/tuonioooo/dz-scripts.git
-cd dz-scripts
-git switch --detach 0749132f038396eceafdc3192d4db5c42179b4f4
-cd network/sing-box
+git clone --branch main --single-branch https://github.com/tuonioooo/dz-scripts.git &&
+  cd dz-scripts/network/sing-box &&
+  echo '8a988e634c209769d1cf48f0837794ab86953efecb93638a5064183653b3dda5  dz-singbox.sh' | sha256sum -c -
 ```
 
-### 所有方式都要核对文件
+看到 `dz-singbox.sh: OK` 后，再在同一目录启动安装向导。下载或校验失败时请停止，不要运行脚本。刷新 [main 最新说明](https://github.com/tuonioooo/dz-scripts/blob/main/network/sing-box/README.md) 后重新复制整段命令，避免混用不同版本的文件和摘要。合并不会自动更新先前已下载的文件。
+
+### 固定安装 v2.2.0（可选）
+
+需要复现 [已通过云端验收的构建](https://github.com/tuonioooo/dz-scripts/commit/0749132f038396eceafdc3192d4db5c42179b4f4) 时，使用以下固定地址。即使 `main` 后续更新，这段命令仍指向 v2.2.0。
 
 ```bash
-echo '8a988e634c209769d1cf48f0837794ab86953efecb93638a5064183653b3dda5  dz-singbox.sh' | sha256sum -c - &&
-  bash dz-singbox.sh --version
+curl --fail --location --progress-bar -o dz-singbox.sh \
+  https://raw.githubusercontent.com/tuonioooo/dz-scripts/0749132f038396eceafdc3192d4db5c42179b4f4/network/sing-box/dz-singbox.sh &&
+  echo '8a988e634c209769d1cf48f0837794ab86953efecb93638a5064183653b3dda5  dz-singbox.sh' | sha256sum -c -
 ```
-
-看到校验成功且输出 `2.2.0` 后再继续。如果下载失败、摘要不匹配或版本不符，请停止执行并重新核对来源。不要直接将远程下载内容传给 Shell。
 
 ## 启动安装向导
 

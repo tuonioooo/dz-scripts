@@ -37,7 +37,7 @@ sudo apt-get install -y python3 curl ca-certificates
 /usr/bin/python3 --version
 ```
 
-如果发行版提供的 Python 低于 3.9，请升级系统或选用 Docker。无需 pip 和虚拟环境。下载并核对 [单文件脚本](../README.md#下载与校验) 后继续。
+如果发行版提供的 Python 低于 3.9，请升级系统或选用 Docker。无需 pip 和虚拟环境。执行 [自动下载与校验](../README.md#下载与校验) 中的一组命令，看到 `dz-singbox.sh: OK` 后继续。
 
 ## 第二步　安装与添加第一个节点
 

@@ -33,7 +33,7 @@ sudo docker pull python:3.12.10-slim-bookworm
 
 ## 第二步　安装客户端
 
-完成 [下载与校验](../README.md#下载与校验)，在脚本所在目录执行预检，确认输出包含预期镜像及网络后再安装。
+执行 [自动下载与校验](../README.md#下载与校验) 中的一组命令。看到 `dz-singbox.sh: OK` 后，在同一目录执行预检，确认输出包含预期镜像及网络后再安装。
 
 ```bash
 sudo bash dz-singbox.sh --docker --check
