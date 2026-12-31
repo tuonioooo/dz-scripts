@@ -101,7 +101,7 @@ if __name__ == "__main__":
            "-subj", "/CN=dz-upstream", "-addext", "subjectAltName=DNS:dz-upstream",
            "-keyout", str(key), "-out", str(cert))
     vmess = dict(type="vmess", listen="0.0.0.0", listen_port=2444, users=[dict(uuid=ident)],
-                 transport=dict(type="ws", path="/proxy"),
+                 transport=dict(type="ws", path="/" + ident + "-ws"),
                  tls=dict(enabled=True, certificate_path="/test.crt", key_path="/test.key"))
     server = dict(inbounds=[dict(type="vless", listen="0.0.0.0", listen_port=2443,
                                  users=[dict(uuid=ident)]), vmess], outbounds=[dict(type="direct")],
@@ -127,7 +127,7 @@ if __name__ == "__main__":
     interact(manager + ["--image"], [(recommended, "1")])
     assert PY311 in output(*manager, "--status")
     node = dict(v="2", ps="VMess-TLS", add="dz-upstream", port="2444", id=ident,
-                aid="0", net="ws", path="/proxy", tls="tls", sni="dz-upstream",
+                aid="0", net="ws", path=ident + "-ws", tls="tls", sni="dz-upstream",
                 fp="chrome", alpn="http/1.1", insecure="0")
     encoded = "vmess://" + base64.b64encode(json.dumps(node).encode()).decode()
     interact(manager, [(menu, "2"), (choose, ""), (paste, "vmess://!"), (choose, "3"),
@@ -137,6 +137,9 @@ if __name__ == "__main__":
     assert "second" in output(*manager, "--status")
     # Only this ephemeral client trusts the test CA. Use the exact generated config.
     cfg = HOME / "current/config.json"
+    generated = json.loads(output("sudo", "cat", str(cfg)))
+    assert generated["outbounds"][0]["transport"]["path"] == "/" + ident + "-ws"
+    print("VMess WebSocket path normalized and verified in the generated configuration")
     output("docker", "run", "-d", "--name", "dz-vmess", "--network", NETWORK,
            "-v", f"{cfg}:/client.json:ro", "-v", f"{cert}:/test.crt:ro",
            "-e", "SSL_CERT_FILE=/test.crt", info["Image"], "run", "-c", "/client.json")
