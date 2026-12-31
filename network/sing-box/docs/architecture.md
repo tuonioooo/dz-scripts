@@ -1,10 +1,16 @@
-# sing-box 2.1 开发与恢复路径
+# sing-box 2.2 开发与恢复路径
 
 ## 发布入口
 
 从 `network/sing-box/` 运行 `python3 tools/build.py`。构建器按相对路径排序收集 `src/dzsb/**/*.py`，验证语法和包结构，按 UTF-8、LF 写入启动模板。构建不读取 Git 版本、系统时间、用户配置或服务状态。版本由 `src/dzsb/context.py` 定义。
 
-用户下载的 `dz-singbox.sh` 用 Shell 启动隔离模式下的系统 Python。脚本内的加载器只处理已打包的模块，按需编译，不依赖工作目录，也不解压到共享临时目录。安装和升级管理器始终复制 `context.distribution()` 指向的完整脚本。直接从源码调用安装或管理器升级会因缺少发布入口而失败。
+构建器把 `tools/deployment.sh` 与 `tools/docker.sh` 组合进启动模板。原生入口用 Shell 启动隔离模式下的系统 Python。脚本内的加载器只处理已打包的模块，按需编译，不依赖工作目录，也不解压到共享临时目录。原生安装和升级管理器复制 `context.distribution()` 指向的完整脚本。
+
+## Docker 生命周期
+
+宿主机 Shell 独占 Docker CLI。临时 Python 容器运行 `docker_ui.py`，复用节点录入、协议解析、状态编辑和配置渲染。编辑器只读挂载脚本，仅可写入本次编辑的私有暂存目录，网络关闭。单独的核心容器检查配置，常驻容器只读挂载选中节点的配置。服务使用外部网络 `1panel-network`，就绪和 HTTPS 探测通过临时容器执行。
+
+管理器在交互前记录部署、镜像、节点和容器状态，确认后获取文件锁并复核。当前配置变化时暂存旧目录为 `previous`，重建失败尝试恢复。更新中断时由 `--recover` 明确选择旧目录。Docker 目录和随机 Compose 项目标识与原生归属检查独立。原生部署的快照和 TUN 恢复机制不参与 Docker 部署。
 
 ## 模块职责
 

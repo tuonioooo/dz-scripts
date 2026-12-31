@@ -49,8 +49,10 @@ def localize(s):
     return t
 
 
-def render(s):
-    ib = [dict(type="mixed", tag="local", listen="127.0.0.1", listen_port=port(s["port"]))]
+def render(s, *, docker=False):
+    common.req(not docker or s["mode"] == "local", "Docker 模式不支持 TUN。")
+    address = "0.0.0.0" if docker else "127.0.0.1"
+    ib = [dict(type="mixed", tag="local", listen=address, listen_port=port(s["port"]))]
     route = {}
     out = copy.deepcopy(s["nodes"][s["selected"]]) if s["selected"] else None
     if s["mode"] != "local":

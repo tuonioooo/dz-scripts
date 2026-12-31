@@ -2,7 +2,7 @@ name: sing-box single-file client
 
 on:
   push:
-    branches: [main, "refactor/sing-box-*"]
+    branches: [main, "refactor/sing-box-*", "validation/sing-box-*"]
     paths: ["network/sing-box/**", ".github/workflows/sing-box-ci.yml"]
   pull_request:
     paths: ["network/sing-box/**", ".github/workflows/sing-box-ci.yml"]
@@ -42,3 +42,14 @@ jobs:
         run: python -I tests/test_client.py
       - name: Test standalone distribution
         run: DZSB_TEST_BUNDLE=1 python -I tests/test_client.py
+
+  docker:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Exercise the interactive Docker deployment on an isolated Linux runner
+        working-directory: network/sing-box
+        run: python3 -I tests/docker_acceptance.py

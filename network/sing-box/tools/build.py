@@ -1,6 +1,7 @@
 """Reproduce the standalone Shell/Python entry using only the standard library."""
 
 import argparse
+import ast
 import hashlib
 from pathlib import Path
 
@@ -40,6 +41,16 @@ def build():
             raise ValueError(f"Missing __init__.py in {parent}")
 
     template = (ROOT / "tools" / "launcher.py.in").read_text(encoding="utf-8")
+    version = next(
+        ast.literal_eval(node.value)
+        for node in ast.parse(modules["dzsb.context"]).body
+        if isinstance(node, ast.Assign) and getattr(node.targets[0], "id", "") == "VERSION"
+    )
+    shell = "\n".join(
+        (ROOT / "tools" / name).read_text(encoding="utf-8")
+        for name in ("docker.sh", "deployment.sh")
+    )
+    template = template.replace("# BOOTSTRAP", shell.replace("@VERSION@", version))
     marker = "# MODULES"
     if template.count(marker) != 1:
         raise ValueError("Invalid launch template")

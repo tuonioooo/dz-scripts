@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
 
-VERSION = "2.1.0"
+VERSION = "2.2.0"
 
 
 @dataclass(frozen=True)

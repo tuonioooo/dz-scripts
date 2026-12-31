@@ -2,7 +2,57 @@
 
 `dz-singbox.sh` 是面向 Debian / Ubuntu 无头服务器的交互式 sing-box 客户端管理器。已有远端节点时，可在 Linux 上建立本地 HTTP / SOCKS5 代理，无须配置图形界面或默认接管全局流量。
 
-## 功能与支持范围
+## v2.2.0 双模式部署
+
+**先核对版本。** 下方旧版下载链接固定在 2.1.0，仅支持原生部署。使用 Docker 请从包含本次修改的版本取出单个 [dz-singbox.sh](dz-singbox.sh)，在服务器执行以下命令。
+
+```bash
+echo '65a4ea29385d918733eebaccde020d4e7bd5aef2df987931225df939b1384f2d  dz-singbox.sh' | sha256sum -c -
+bash dz-singbox.sh --version
+sudo bash dz-singbox.sh --docker --check
+sudo bash dz-singbox.sh
+```
+
+校验成功且版本为 2.2.0 后继续。交互入口选 **1 原生部署** 或 **2 Docker**。也可直接执行 `sudo bash dz-singbox.sh --native` 或 `sudo bash dz-singbox.sh --docker`。两种安装各自管理节点、配置和服务，互不自动迁移。
+
+### Docker 与 1Panel
+
+宿主机无需 Python。使用 Linux amd64 或 arm64、本机 rootful Docker Engine、Compose 插件、常用 GNU 工具及 flock。仅使用已存在的外部 bridge **1panel-network**。网络缺失会退出，请在 1Panel 核对网络。无需配置固定 IP 或公网防火墙。
+
+1. 在已存在的可信镜像中选择 `python:3.11.12-slim-bookworm` 或 `python:3.12.10-slim-bookworm`。仅显示本机可用项，缺少两者时停止。不会自动拉取 Python。
+2. 确认同网容器均可信后输入 `INSTALL`。按需从 [官方容器仓库](https://github.com/SagerNet/sing-box/pkgs/container/sing-box) 拉取按平台摘要固定的 sing-box v1.14.12。
+3. 回车使用 10808，输入节点别名，选择分享链接或手动填写。敏感字段不回显。容器启动后自动从共享网络检查端口，在菜单中选 7 可经代理访问 https://example.com/ 检查 HTTPS。
+4. 日后执行 `sudo /opt/dz-sb-docker/manager`，菜单 1 重选镜像，2 添加节点，3 切换、重填、改名或删除节点，4 修改端口，5/6/8 启动、停止或重启。变更生效配置时输入 `APPLY` 重建运行中的容器。仅改别名或备用节点不会重启。
+
+**共享范围**　容器内监听 `0.0.0.0:10808`，未映射到宿主端口。宿主机及同一网络中的所有容器均可无密码使用代理。不要在有不可信容器的网络上安装。Docker 版只提供显式代理，不启用 TUN，不授予 NET_ADMIN，也不挂载 Docker 套接字。
+
+在其他应用的 Compose 文件中保留原有网络并加入共享网络。例如以下片段适用于原本连接默认网络的应用，服务名请替换为实际名称。
+
+```yaml
+services:
+  app:
+    networks: [default, 1panel-network]
+    environment:
+      HTTP_PROXY: http://dz-singbox:10808
+      HTTPS_PROXY: http://dz-singbox:10808
+      NO_PROXY: localhost,127.0.0.1
+networks:
+  1panel-network:
+    external: true
+```
+
+仅支持这些环境变量的应用会自动使用代理。其他应用可在自身设置中填写 `http://dz-singbox:10808` 或 `socks5h://dz-singbox:10808`。在已加入网络且带 curl 的业务容器内验证。
+
+```bash
+curl --noproxy "" -x http://dz-singbox:10808 https://example.com/
+curl --noproxy "" -x socks5h://dz-singbox:10808 https://example.com/
+```
+
+Docker 管理入口还支持 `--status`、`--start`、`--stop`、`--restart`、`--image`、`--test`。只有核心容器常驻，重启策略为 `unless-stopped`。目录 `/opt/dz-sb-docker/` 中的 `docker-compose.yml` 由管理器生成，`current/` 包含节点凭据，请限制备份权限。不要手工修改 Compose 文件或在 1Panel 中重复创建同名服务。
+
+新配置未通过核心校验时不会应用。运行中的容器重建失败会尝试恢复旧配置和服务。中断后若提示存在 `previous`，执行 `sudo /opt/dz-sb-docker/manager --recover`，再检查状态与转发。安装后未就绪可用 `--start` 重试。菜单 9 输入 `UNINSTALL` 删除本工具的容器、节点和管理文件，保留共享网络、镜像与其他应用。Docker 版暂未提供原生版的核心升级、快照和订阅菜单，换版前请在安全位置保存节点资料，必要时卸载后使用可信版本重装。
+
+## 原生部署功能与支持范围
 
 - 官方 sing-box 1.14.x 稳定版下载安装、签名和 SHA-256 校验，支持核心更新与回退。
 - VMess（AEAD，alterId=0）与 VLESS 节点：手工录入、分享链接、离线订阅文件批量导入、选择、改名及删除；支持普通 TCP、WebSocket 与普通 TLS，不支持 REALITY、Vision 等扩展。
@@ -18,7 +68,7 @@
 - 需要 curl、GnuPG、dpkg、systemd、procps、iproute2 和 CA 证书。安装向导可以检查缺失项，不会未经确认安装依赖。
 - 已有符合上述协议范围的远端节点；默认方式仅让显式设置代理的应用使用它。
 
-## 快速开始
+## 原生部署快速开始（2.1.0 固定版本）
 
 ### 方式一：直接下载（推荐）
 
@@ -79,7 +129,7 @@ sudo /opt/dz-sb-client/manager
 
 先完成上方下载与校验。若正在运行 TUN，请先通过原管理器恢复本地模式。执行 `sudo bash dz-singbox.sh`，选择 **1 安装与更新 → 2 更新管理器**，核对后输入 `UPDATE`。再次运行 `sudo /opt/dz-sb-client/manager --version` 应显示 `2.1.0`。仅更新管理器时保留核心、服务单元、节点和快照，无须卸载或重新安装。
 
-## 主菜单
+## 原生部署主菜单
 
 | 项目 | 作用 |
 | --- | --- |
@@ -164,6 +214,8 @@ python3 -I tests/check_release.py
 构建只使用 Python 标准库。开发者可使用 Python 3.11 在 Windows 或 Linux 上构建，客户端运行及集成测试需要 Linux。将修改的模块和生成的脚本一同提交。GitHub Actions 重新构建并检查文件是否一致，在 Python 3.9、3.11 和 3.13 下分别测试源码及打包版本。CI 不安装系统服务，也不修改主机路由。
 
 ## 版本与验证
+
+**2.2.0** 在 WSL Ubuntu 22.04 上通过源码和单文件各 41 项隔离测试，包含原生入口、Docker 配置、镜像筛选、跨模式入口、归属保护及更新恢复。Docker CLI 模拟测试无法证明真实容器可用。云端验收工作流使用一次性 Ubuntu 24.04 运行器，执行 `tests/docker_acceptance.py`，需单独核对对应提交的 Actions 结果。请勿在业务服务器上执行验收脚本。
 
 管理器 **2.1.0** 保留原有菜单、命令、安装目录和配置格式。源码和发布文件各有 35 项回归测试，包括服务关闭后立即重启以及拒绝占用中的监听端口。在 Ubuntu 22.04 的非特权环境中，使用缓存的 amd64 官方包重新验证签名和摘要，sing-box 1.14.12 通过空配置以及 VMess、VLESS 各三种模式共 7 组配置检查。
 
