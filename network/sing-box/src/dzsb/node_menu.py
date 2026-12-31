@@ -1,5 +1,6 @@
 """Node editor, offline imports and local port prompts."""
 
+import re
 from pathlib import Path
 
 from dzsb import (
@@ -32,7 +33,7 @@ def protocol(n):
 
 
 def manual():
-    kind = {"1": "vless", "2": "vmess"}[prompts.choose("协议 1 VLESS / 2 VMess", "12")]
+    kind = {"1": "vless", "2": "vmess"}[prompts.choose("协议", ("VLESS", "VMess"))]
     f = dict(
         type=kind,
         server=prompts.field("节点主机（隐藏）：", protocols.validate_server, hidden=True),
@@ -47,10 +48,10 @@ def manual():
     f["uuid"] = prompts.field("UUID（隐藏）：", ident, hidden=True)
     if kind == "vmess":
         f["security"] = {"1": "auto", "2": "aes-128-gcm", "3": "chacha20-poly1305"}[
-            prompts.choose("加密 1 auto（默认）/ 2 AES-GCM / 3 ChaCha20", "123", "1")
+            prompts.choose("加密", ("auto", "AES-GCM", "ChaCha20"), "1")
         ]
     f["transport"] = (
-        "ws" if prompts.choose("传输 1 TCP（默认）/ 2 WebSocket", "12", "1") == "2" else "tcp"
+        "ws" if prompts.choose("传输", ("TCP", "WebSocket"), "1") == "2" else "tcp"
     )
 
     def optional(key, prompt, default=""):
@@ -74,13 +75,81 @@ def manual():
     return protocols.manual_node(f)
 
 
-def node_input():
-    print("支持 VLESS / VMess（AEAD），TCP / WS，可选 TLS。不支持 Reality、Vision 和 gRPC。")
-    if prompts.choose("1 分享链接（默认）/ 2 手动填写", "12", "1") == "2":
-        return manual()
-    return prompts.field(
-        "分享链接（隐藏，仅本机解析，0 返回）：", protocols.parse_link, hidden=True
-    )
+def suggested_name(remark, node, existing):
+    # Never derive a public label from a server, UUID or URL.
+    name = re.sub(r"\s+", "_", remark.strip())
+    if (not re.fullmatch(r"[\w-]{1,20}", name) or name == "0"
+            or name.lower() in (node["server"].lower(), node.get("tls", {}).get("server_name", "").lower())
+            or re.fullmatch(r"[0-9a-fA-F]{12,}", name)):
+        name = node["type"].upper()
+    result = name
+    i = 1
+    while result in existing:
+        i += 1
+        result = f"{name[:17]}-{i}"
+    return result
+
+
+def preview(node, name):
+    tls = node.get("tls", {})
+    prompts.heading("节点预览 · 尚未保存")
+    print("  节点名称  ", name)
+    print("  协议与传输", protocol(node))
+    print("  远端端口  ", node["server_port"])
+    print("  服务器地址、UUID 和路径已隐藏")
+    print("  TLS       ", "校验证书" if tls else "未启用")
+    if "utls" in tls:
+        print("  浏览器指纹", tls["utls"]["fingerprint"])
+    if "alpn" in tls:
+        print("  ALPN      ", ", ".join(tls["alpn"]))
+
+
+def link_input():
+    print("请粘贴单个 vmess:// 或 vless:// 节点，不支持在线订阅网址。")
+    print("粘贴时不回显，按回车解析。输入 0 返回录入方式。")
+    while True:
+        text = prompts.ask("节点分享链接（隐藏）：", True)
+        try:
+            return protocols.parse_named_link(text)
+        except ValueError as exc:
+            common.note("bad", str(exc))
+        while True:
+            action = prompts.choose("没有保存此节点", ("重新粘贴", "手动填写", "查看支持的格式"), "1")
+            if action == "1":
+                break
+            if action == "2":
+                return manual(), ""
+            print("VMess 使用 vmess:// 加 Base64 编码的 JSON，要求 aid=0。")
+            print("VLESS 示例 vless://UUID@服务器:443?security=tls&type=tcp")
+            print("支持 TCP、WebSocket 和普通 TLS，不支持 REALITY、Vision、gRPC。")
+
+
+def node_input(existing, replace=None):
+    print("需要已有的远程节点。名称会显示在菜单中，请勿用凭据作名称。")
+    while True:
+        method = prompts.choose("选择节点录入方式", ("导入节点分享链接", "手动填写节点参数"), "1")
+        try:
+            node, remark = link_input() if method == "1" else (manual(), "")
+        except common.Cancel:
+            continue
+        name = replace or suggested_name(remark, node, existing)
+        while True:
+            preview(node, name)
+            choices = ("确认替换当前配置", "重新录入") if replace else (
+                "确认使用此节点", "修改节点名称", "重新录入")
+            try:
+                choice = prompts.choose("", choices, "" if replace else "1", back="返回录入方式")
+            except common.Cancel:
+                break
+            if choice == "1":
+                return name, node
+            if choice == "2" and not replace:
+                try:
+                    name = new_alias(existing)
+                except common.Cancel:
+                    continue
+            else:
+                break
 
 
 def add_nodes():
@@ -89,8 +158,7 @@ def add_nodes():
     print("输入 0 取消。敏感字段不回显，别名将公开显示在菜单上。")
     while True:
         common.req(len(s["nodes"]) < nodes.LIMIT, "节点已达 64 个。")
-        name = new_alias(s["nodes"])
-        obj = node_input()
+        name, obj = node_input(s["nodes"])
         s = nodes.merge(s, {name: obj})
         print("待保存", name, protocol(obj))
         if len(s["nodes"]) == nodes.LIMIT or not prompts.yes("继续添加并一次保存？"):
@@ -118,7 +186,7 @@ def nodes_menu():
     if s["mode"] != "local":
         common.note("warn", "TUN 运行时仅可查看，修改前请切回本地模式。")
         return
-    k = prompts.choose("1 切换 / 2 重填配置 / 3 重命名 / 4 删除 / 5 测试当前节点", "12345")
+    k = prompts.choose("节点操作", ("切换", "重填配置", "重命名", "删除", "测试当前节点"))
     if k == "5":
         common.req(n == s["selected"], "仅测试正在使用的节点，请先切换。")
         if prompts.yes("通过当前节点访问 https://example.com/？"):
@@ -139,7 +207,8 @@ def nodes_menu():
             and not prompts.yes("更改当前节点将重启服务，继续？")
         ):
             raise common.Cancel()
-        s = nodes.merge(s, {n: node_input()}, replace=True)
+        _, obj = node_input(s["nodes"], replace=n)
+        s = nodes.merge(s, {n: obj}, replace=True)
     elif k == "3":
         name = new_alias(s["nodes"])
         s = nodes.rename(s, n, name)

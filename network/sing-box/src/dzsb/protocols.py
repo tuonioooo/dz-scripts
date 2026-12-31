@@ -156,8 +156,9 @@ def _n_parse_vless(text):
         _n_fail("VLESS 地址应显式包含主机与端口。")
     if re.search(r"%(?![0-9A-Fa-f]{2})", text):
         _n_fail("链接的百分号编码不正确。")
+    remark = ""
     if u.fragment:
-        _n_text(
+        remark = _n_text(
             urllib.parse.unquote(u.fragment, errors="strict"), 256, "节点备注格式不正确。", True
         )
     q = _n_unique(
@@ -197,7 +198,33 @@ def _n_parse_vless(text):
         transport=q.get("type", "tcp"),
         tls=q.get("security") == "tls",
     )
-    return _n_ws_tls(f, q.get("path", ""), q.get("host", ""), q.get("sni", ""))
+    return _n_ws_tls(f, q.get("path", ""), q.get("host", ""), q.get("sni", "")), remark
+
+
+def _vmess_tls(node, data):
+    # Never turn a share link into permission to bypass certificate verification.
+    flag = data.get("insecure", False)
+    if not (flag is False or type(flag) is int and flag == 0 or flag in ("0", "false")):
+        _n_fail("VMess insecure 仅接受 0 或 false，请使用启用证书校验的节点。")
+    fp = data.get("fp", "")
+    alpn = data.get("alpn", "")
+    if fp == "" and alpn in ("", []):
+        return
+    if "tls" not in node:
+        _n_fail("VMess fp 和 alpn 需要 tls=tls，请核实节点的 TLS 设置。")
+    if fp != "":
+        if fp not in ("chrome", "firefox", "safari", "edge", "ios", "android",
+                      "360", "qq", "random", "randomized"):
+            _n_fail("VMess fp 不受支持，请检查浏览器指纹（如 chrome、firefox、safari）。")
+        node["tls"]["utls"] = dict(enabled=True, fingerprint=fp)
+    if alpn not in ("", []):
+        if isinstance(alpn, str):
+            alpn = [part.strip() for part in alpn.split(",")]
+        if (not isinstance(alpn, list) or len(alpn) > 3
+                or any(p not in ("h2", "http/1.1", "h3") for p in alpn)
+                or len(set(alpn)) != len(alpn)):
+            _n_fail("VMess alpn 请使用不重复的 h2、http/1.1 或 h3，以逗号分隔或使用数组。")
+        node["tls"]["alpn"] = alpn
 
 
 def _n_parse_vmess(text):
@@ -208,7 +235,9 @@ def _n_parse_vmess(text):
         _n_fail("VMess 链接 Base64 字符集混用。")
     data = base64.b64decode(raw + "=" * (-len(raw) % 4), altchars=b"-_", validate=True)
     v = json.loads(data.decode("utf-8"), object_pairs_hook=_n_unique)
-    if type(v) is not dict or v.keys() - {
+    if type(v) is not dict:
+        _n_fail("VMess 内容应为单个 JSON 对象。")
+    unknown = v.keys() - {
         "v",
         "ps",
         "add",
@@ -224,16 +253,18 @@ def _n_parse_vmess(text):
         "sni",
         "alpn",
         "fp",
-    }:
-        _n_fail("VMess 配置格式无效或含不支持的字段。")
-    if (
-        v.get("v", "2") not in ("2", 2)
-        or v.get("type", "none") not in ("none", "")
-        or v.get("tls", "") not in ("tls", "none", "")
-        or v.get("alpn", "") != ""
-        or v.get("fp", "") != ""
-    ):
-        _n_fail("不支持该 VMess 版本、TLS 扩展或传输伪装。")
+        "insecure",
+    }
+    if unknown:
+        known = unknown & {"allowInsecure", "serviceName", "packetEncoding", "flow", "pbk", "sid"}
+        hint = "、".join(sorted(known)) if known else "未知字段（内容已隐藏）"
+        _n_fail(f"VMess 含不支持的参数 {hint}，请检查分享格式。")
+    if v.get("v", "2") not in ("2", 2):
+        _n_fail("VMess v 仅支持版本 2。")
+    if v.get("type", "none") not in ("none", ""):
+        _n_fail("VMess type 不支持传输伪装。")
+    if v.get("tls", "") not in ("tls", "none", ""):
+        _n_fail("VMess tls 仅支持普通 TLS 或不启用。")
     if v.get("ps", "") != "":
         _n_text(v["ps"], 256, "节点备注格式不正确。", True)
     f = dict(
@@ -246,16 +277,20 @@ def _n_parse_vmess(text):
         alter_id=v.get("aid", 0),
         tls=v.get("tls") == "tls",
     )
-    return _n_ws_tls(f, v.get("path", ""), v.get("host", ""), v.get("sni", ""))
+    node = _n_ws_tls(f, v.get("path", ""), v.get("host", ""), v.get("sni", ""))
+    _vmess_tls(node, v)
+    return node, v.get("ps", "")
 
 
-def parse_link(text: str) -> dict:
+def parse_named_link(text: str):
     _n_text(text, 16384, "节点链接有空格、控制字符、过长或为空。")
     try:
         if text.startswith("vless://"):
             return _n_parse_vless(text)
         if text.startswith("vmess://"):
             return _n_parse_vmess(text)
+        if text.startswith(("http://", "https://")):
+            _n_fail("这里需要单个节点，不能导入在线订阅网址。请从客户端复制节点分享链接。")
         _n_fail("仅支持 vless:// 和 vmess:// 节点链接。")
     except _NodeError:
         raise
@@ -263,6 +298,10 @@ def parse_link(text: str) -> dict:
         pass
     # Raise outside exception handler; traceback never contains decoder input.
     _n_fail("节点链接解码失败，请检查编码或字段。")
+
+
+def parse_link(text: str) -> dict:
+    return parse_named_link(text)[0]
 
 
 def parse_bundle(raw):

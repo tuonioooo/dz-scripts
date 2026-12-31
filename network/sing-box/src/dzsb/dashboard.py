@@ -43,24 +43,18 @@ def status():
 
 def panel(data=None, options=True):
     w = common.cols()
-    rule = "+" + "-" * (w - 2) + "+"
+    rule = "─" * w
 
     def line(t, k="txt"):
-        if w < 35:
-            print(common.paint(t, k))
-            return
-        x = common.clip(t, w - 4)
-        print("| " + common.paint(x, k) + " " * (w - 3 - common.width(x)) + "|")
+        print(common.paint(t, k))
 
-    print(common.paint(rule, "accent"))
-    line("DZ / SING-BOX   ·   Linux SSH   v" + context.VERSION, "accent")
+    line("DZ / SING-BOX v" + context.VERSION + " · 原生部署", "accent")
     if not data:
         line("未安装   ·   本机应用代理优先", "warn")
         if options:
             print(rule)
-            for t in ("1  安装客户端", "2  环境检查", "3  使用说明", "0  退出"):
-                line(t)
-        print(rule)
+            for key, label in (("1", "安装客户端"), ("2", "环境检查"), ("3", "使用说明"), ("0", "退出")):
+                prompts.option(key, label, "1")
         return
     s = data["s"]
     ev = data["state"]
@@ -79,14 +73,11 @@ def panel(data=None, options=True):
         f"服务 {service_text}    开机自启 {enabled}",
         "ok" if ev == "active" else ("bad" if ev == "failed" else "warn"),
     )
-    line(
-        "配置模式  "
-        + {"local": "本地应用代理", "split": "TUN 指定网段", "global": "TUN 全局"}[s["mode"]]
-    )
+    mode = {"local": "本地应用代理", "split": "TUN 指定网段", "global": "TUN 全局"}[s["mode"]]
     line(f"节点 {s['selected'] or '未选中'}  /  共 {len(s['nodes'])} 个")
     if s["selected"]:
         line("协议 " + node_menu.protocol(s["nodes"][s["selected"]]))
-    line(f"HTTP / SOCKS5   127.0.0.1:{s['port']}")
+    line(f"{mode} · HTTP / SOCKS5 127.0.0.1:{s['port']}")
     msg, key = data["health"]
     line("最近测试  " + msg, key)
     print(rule)
@@ -101,26 +92,16 @@ def panel(data=None, options=True):
             + " --confirm"
         )
         if options:
-            line("1 刷新   2 立即回退   0 退出（定时器继续）")
+            prompts.option("1", "刷新")
+            prompts.option("2", "立即回退")
+            prompts.option("0", "退出（定时器继续）")
     elif options:
-        rows = [
-            ("1  安装与更新", "2  添加节点"),
-            ("3  节点管理 / 切换", "4  本地代理端口"),
-            ("5  代理模式 / TUN", "6  服务 / 开机自启"),
-            ("7  代理测试与诊断", "8  服务日志"),
-            ("10 配置快照与恢复", "11 使用说明"),
-            ("12 订阅文件 / 批量操作", ""),
-        ]
-        for left, right in rows:
-            if w >= 52:
-                line(left + " " * (26 - common.width(left)) + right)
-            else:
-                line(left)
-                if right:
-                    line(right)
-        line("9  卸载客户端", "warn")
-        line("0  退出")
-    print(rule)
+        labels = ("安装与更新", "添加节点", "节点管理 / 切换", "本地代理端口",
+                  "代理模式 / TUN", "服务 / 开机自启", "代理测试与诊断", "服务日志",
+                  "卸载客户端", "配置快照与恢复", "使用说明", "订阅文件 / 批量操作")
+        for index, label in enumerate(labels, 1):
+            prompts.option(str(index), label, danger=index == 9)
+        prompts.option("0", "退出菜单")
 
 
 def dispatch(k, data):
@@ -140,13 +121,13 @@ def dispatch(k, data):
         return
     if k == "12":
         changes.local_state()
-        if prompts.choose("1 本地订阅文件 / 2 批量删除", "12") == "1":
+        if prompts.choose("订阅与批量操作", ("本地订阅文件", "批量删除")) == "1":
             node_menu.import_bundle()
         else:
             node_menu.bulk_remove()
         return
     if k == "6":
-        a = prompts.choose("1 启动 / 2 停止 / 3 重启 / 4 开机自启 / 5 取消自启", "12345")
+        a = prompts.choose("服务管理", ("启动", "停止", "重启", "开机自启", "取消自启"))
         operations.service_action(
             {"1": "start", "2": "stop", "3": "restart", "4": "enable", "5": "disable"}[a]
         )
@@ -174,9 +155,10 @@ def recovery_menu():
         + " 与 "
         + str(context.paths.unit)
     )
-    k = input("1 重试 / 2 环境检查 / 3 系统服务日志 / 4 紧急回退 / 0 退出 > ").strip()
-    if k == "0":
-        raise common.Leave()
+    try:
+        k = prompts.choose("恢复操作", ("重试", "环境检查", "系统服务日志", "紧急回退"), back="退出")
+    except common.Cancel:
+        raise common.Leave() from None
     if k == "2":
         environment.preflight()
     if k == "3":
@@ -216,19 +198,23 @@ def interactive():
                     continue
             else:
                 if data and data["trial"]:
-                    print("选择 > ", end="", flush=True)
+                    print(common.paint("请选择：", "prompt"), end="", flush=True)
                     if not io_select.select([sys.stdin], [], [], 1)[0]:
                         continue
                     k = input().strip()
                 else:
-                    k = input("选择 > ").strip()
+                    k = input(common.paint("请选择：" if data else "请选择 [1]：", "prompt")).strip()
+                    if not data and not k:
+                        k = "1"
                 if k == "0":
                     return
                 if not k:
                     continue
                 try:
                     dispatch(k, data)
-                except (KeyboardInterrupt, common.Cancel):
+                except common.Cancel:
+                    continue
+                except KeyboardInterrupt:
                     common.note("warn", "操作中断，请核对当前状态。")
                 if (data and data["trial"]) or (context.paths.root / "pending").exists():
                     continue

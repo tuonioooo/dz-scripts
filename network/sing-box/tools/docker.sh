@@ -1,5 +1,5 @@
 # Host-side Docker adapter. Never forward the daemon socket to a container.
-fail() { echo "[!] $*" >&2; exit 1; }
+fail() { ui_line 91 "[!] $*" >&2; exit 1; }
 
 check_network() {
     driver=$(docker network inspect 1panel-network --format '{{.Driver}}') ||
@@ -8,30 +8,37 @@ check_network() {
 }
 
 images() {
-    count=0
+    first=; second=
     for tag in "$py311" "$py312"; do
         if docker image inspect "$tag" >/dev/null 2>&1; then
-            count=$((count+1))
-            if [ "$count" = 1 ]; then first=$tag; fi
-            echo "$count  $tag"
+            if [ -z "$first" ]; then first=$tag; else second=$tag; fi
         fi
     done
-    [ "$count" != 0 ] || fail "请预先准备 $py311 或 $py312。"
+    [ -n "$first" ] || fail "请先在 1Panel 准备 $py311 或 $py312。"
+    recommended=1
+    if [ -n "$second" ]; then recommended=2; fi
+    item 1 "$first" "$recommended"
+    if [ -n "$second" ]; then item 2 "$second" "$recommended"; fi
 }
 
 choose_image() {
-    echo "选择本机已有的 Python 镜像（不拉取）"
+    title "${1-}选择 Python 运行环境"
+    echo "只列出本机镜像。宿主机无需 Python。"
+    echo "临时管理容器用完即删除，代理继续独立运行。"
+    echo
     images
-    printf '镜像编号 [1]，0 取消 > '
-    read -r choice || exit 2
-    case ${choice:-1} in
-        1) selected=$first ;;
-        2) [ "$count" = 2 ] || fail "无效编号。"; selected=$py312 ;;
-        0) exit 2 ;;
-        *) fail "无效编号。" ;;
-    esac
+    item 0 "${2:-返回上一步}"
+    while :; do
+        read_choice "$recommended"
+        case "$choice" in
+            1) selected=$first; break ;;
+            2) if [ -n "$second" ]; then selected=$second; break; fi ;;
+            0) exit "${3:-2}" ;;
+        esac
+        ui_line 93 "请输入上方镜像编号，0 返回。"
+    done
     docker run --rm --pull never --network none --read-only --cap-drop ALL \
-        --entrypoint python3 "$selected" -I -c 'import sys; print(sys.version.split()[0])' ||
+        --entrypoint python3 "$selected" -I -c 'import sys; print("Python", sys.version.split()[0])' ||
         fail "无法启动所选 Python 镜像。"
 }
 
@@ -135,9 +142,14 @@ owned_docker() {
 edit_stage() {
     install -m 700 "$bundle" "$stage/manager"
     docker run --rm -it --pull never --read-only --cap-drop ALL --network none \
+        -e NO_COLOR -e "TERM=${TERM:-xterm}" \
         --security-opt no-new-privileges --entrypoint python3 \
         -v "$stage/manager:/manager:ro" -v "$stage/current:/edit" \
         "$image" -I -X utf8 /manager --container-edit "$1"
+    if [ "$1" = install ]; then
+        title "【5/6】校验配置并准备核心"
+        if ! docker image inspect "$core" >/dev/null 2>&1; then docker pull "$core"; fi
+    fi
     check_generation "$stage/current"
     docker run --rm --pull never --read-only --cap-drop ALL --network none \
         -v "$stage/current/config.json:/config.json:ro" "$core" check -c /config.json \
@@ -178,15 +190,17 @@ start_client() {
 }
 
 install_docker() {
-    check_network
-    choose_image
-    image=$selected
-    echo "将写入 $home，使用 $image 和官方核心 $core。"
-    echo "容器 dz-singbox 默认自启。1panel-network 全部成员均可无密码使用代理。"
-    echo "不发布宿主端口，不更改宿主路由。请确认共享网络中的容器均可信。"
-    printf '输入 INSTALL 确认，其他取消 > '
-    read -r answer && [ "$answer" = INSTALL ] || exit 2
-    if ! docker image inspect "$core" >/dev/null 2>&1; then docker pull "$core"; fi
+    while :; do
+        choose_image "【2/6】" "$back_label" 20
+        image=$selected
+        echo "将写入 $home，按需下载官方 sing-box v1.14.12。"
+        echo "容器 dz-singbox 默认自启，不发布宿主端口，不更改宿主路由。"
+        ui_line 93 "1panel-network 全部成员均可无密码使用代理，请确认同网容器可信。"
+        ui_text '1;96' '输入 INSTALL 确认，输入 0 重选镜像：'
+        read -r answer || exit 20
+        [ "$answer" = INSTALL ] && break
+        ui_line 93 "尚未安装，请重新选择镜像。"
+    done
     begin_stage
     edit_stage install
     project=dzsb-$(tr -d '-' < /proc/sys/kernel/random/uuid)
@@ -199,11 +213,13 @@ install_docker() {
     inspect_client
     [ ! -e "$home" ] && [ ! -L "$home" ] || fail "安装目录已存在，未覆盖。"
     mv -T "$stage" "$home"
+    title "【6/6】启动代理并检查容器间连接"
     if ! start_client; then
         echo "未就绪，保留配置供 --start 重试或菜单 9 卸载。" >&2
         exit 1
     fi
-    echo "已安装。再次管理请运行 sudo $home/manager"
+    ui_line 92 "已安装，代理端口可用。选择 7 可测试远端连通性。"
+    echo "再次管理请运行 sudo $home/manager"
 }
 
 revision() {
@@ -285,7 +301,14 @@ uninstall_docker() {
 }
 
 show_status() {
-    echo "DZ / SING-BOX v$release · Docker $status · $image"
+    title "DZ / SING-BOX v$release · Docker"
+    case "$status" in
+        running) ui_line 92 "服务 运行中 (running)" ;;
+        exited) ui_line 93 "服务 已停止 (exited)" ;;
+        missing) ui_line 93 "容器不存在，请选择 5 重建并启动。" ;;
+        *) ui_line 93 "服务状态 $status" ;;
+    esac
+    echo "管理镜像 $image"
     cat "$home/current/summary"
 }
 
@@ -333,14 +356,40 @@ docker_dispatch() {
         return
     fi
     [ -t 0 ] || fail "请从交互终端运行。"
-    if [ ! -e "$home" ]; then (install_docker); fi
+    if [ ! -e "$home" ]; then
+        title "【1/6】检查 Docker 和共享网络"
+        check_network
+        ui_line 92 "Docker、Compose 和 1panel-network 可用。"
+        back_label="取消安装"
+        if [ "$from_menu" = yes ]; then back_label="返回部署方式"; fi
+        while :; do
+            set +e
+            (set -e; install_docker)
+            result=$?
+            set -e
+            case "$result" in
+                0) break ;;
+                2) continue ;;
+                20) if [ "$from_menu" = yes ]; then exit 20; fi; return 0 ;;
+                *) exit "$result" ;;
+            esac
+        done
+    fi
     while :; do
         owned_docker
         show_status
-        echo "1 Python 镜像  2 添加节点  3 管理节点  4 端口  5 启动"
-        echo "6 停止  7 HTTPS 测试  8 重启  9 卸载  0 退出"
-        printf '操作 > '
-        read -r choice || return 0
+        echo
+        item 1 "更换 Python 管理镜像"
+        item 2 "添加节点"
+        item 3 "管理与切换节点"
+        item 4 "修改代理端口"
+        item 5 "启动服务"
+        item 6 "停止服务"
+        item 7 "测试 HTTPS 代理"
+        item 8 "重启服务"
+        item 9 "卸载 Docker 客户端"
+        item 0 "退出菜单"
+        read_choice
         case "$choice" in
             1) action=--image ;; 2) action=add ;; 3) action=nodes ;;
             4) action=port ;; 5) action=--start ;; 6) action=--stop ;;
@@ -359,8 +408,6 @@ docker_dispatch() {
 }
 
 docker_main() {
-    py311=python:3.11.12-slim-bookworm
-    py312=python:3.12.10-slim-bookworm
     docker info --format '{{.ServerVersion}}' >/dev/null || fail "需要本机 Docker Engine 和访问权限。"
     docker compose version >/dev/null || fail "需要 Docker Compose 插件。"
     if [ "$1" = --check ]; then

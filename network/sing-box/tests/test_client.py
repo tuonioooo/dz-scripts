@@ -1,5 +1,6 @@
 """Run the same isolated behavior suite against the source or the release."""
 
+import base64
 import contextlib
 import hashlib
 import io
@@ -45,7 +46,76 @@ from dzsb.tun import probe, recovery, trial
 URL = "vless://00000000-0000-4000-8000-000000000001@demo.example:443?security=tls&type=tcp"
 
 
+def vmess(**overrides):
+    fields = dict(v="2", add="demo.example", id="00000000-0000-4000-8000-000000000001",
+                  port="443", aid="0", net="ws", tls="tls", fp="chrome", insecure="0",
+                  alpn="h2,http/1.1", ps="香港 01", path="/socket")
+    fields.update(overrides)
+    return "vmess://" + base64.b64encode(json.dumps(fields).encode()).decode()
+
+
+class ImportFlow(unittest.TestCase):
+    def test_bad_link_then_retry_and_rename_without_resetting_port(self):
+        from dzsb import docker_ui
+
+        screen = io.StringIO()
+        with patch("builtins.input", side_effect=["12345", "", "3", "", "2", "HK", ""]), \
+                patch.object(prompts, "secret", side_effect=[vmess(insecure="1"), vmess()]), \
+                contextlib.redirect_stdout(screen):
+            updated = docker_ui.edit(config.empty(), "install")
+        self.assertEqual((updated["port"], updated["selected"]), (12345, "HK"))
+        for label in ("insecure", "重新粘贴", "香港_01", "chrome", "HTTP"):
+            self.assertIn(label, screen.getvalue())
+        for secret in ("demo.example", "00000000", "/socket", vmess()):
+            self.assertNotIn(secret, screen.getvalue())
+
+    def test_menu_prints_all_options_together_then_prompts_again(self):
+        screen = io.StringIO()
+        with patch("builtins.input", side_effect=["bad", ""]) as entry, contextlib.redirect_stdout(screen):
+            self.assertEqual(prompts.choose("选择方式", ("分享链接", "手动填写"), "1"), "1")
+        self.assertIn("1. 分享链接（默认，回车即可）\n  2. 手动填写\n  0. 返回上一步", screen.getvalue())
+        self.assertIn("请选择 [1]", entry.call_args.args[0])
+
+    def test_tls_options_are_applied_without_disabling_verification(self):
+        for flag in ("0", False, 0, "false"):
+            node = protocols.parse_link(vmess(insecure=flag))
+            self.assertEqual(node["tls"], dict(enabled=True, insecure=False,
+                             utls=dict(enabled=True, fingerprint="chrome"),
+                             alpn=["h2", "http/1.1"]))
+        for field, value in (("insecure", "1"), ("insecure", True), ("insecure", 0.0),
+                             ("fp", "bad-value"), ("alpn", ["h2", ""]), ("tls", "")):
+            with self.assertRaisesRegex(ValueError, field) as err:
+                protocols.parse_link(vmess(**{field: value}))
+            self.assertNotIn("bad-value", str(err.exception))
+        self.assertNotIn("alpn", protocols.parse_link(vmess(alpn=""))["tls"])
+
+
 class DockerConfig(unittest.TestCase):
+    def test_image_menu_retries_and_selects_available_default(self):
+        shell = SCRIPT.read_text().split('""":"', 1)[1].split("# POSIX bootstrap", 1)[0]
+        shell += """
+set -eu
+py311=python:3.11.12-slim-bookworm
+py312=python:3.12.10-slim-bookworm
+docker() {
+    case "$1" in
+        image) [ "$3" = "$py311" ] || [ "$BOTH" = yes ] ;;
+        run) return 0 ;;
+        *) exit 70 ;;
+    esac
+}
+choose_image
+echo "selected=$selected"
+"""
+        for both, version, default in (("yes", "3.12.10", 2), ("no", "3.11.12", 1)):
+            r = subprocess.run(["sh", "-c", shell], text=True, input="99\n\n",
+                               env=dict(os.environ, BOTH=both, NO_COLOR="1"), capture_output=True)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertIn(f"请选择 [{default}]", r.stdout)
+            self.assertIn("默认，回车即可", r.stdout)
+            self.assertIn("selected=python:" + version, r.stdout)
+            self.assertNotIn("\x1b", r.stdout)
+
     def test_installed_manager_tracks_its_own_backend(self):
         with tempfile.TemporaryDirectory() as tmp:
             for backend, hint in [("dz-sb-docker", "1panel-network"), ("dz-sb-client", "systemd")]:
@@ -60,7 +130,7 @@ class DockerConfig(unittest.TestCase):
     def test_docker_files_and_recovery(self):
         # Source just the host adapter. All paths are disposable, the Docker command
         # is a shell function, and the mock never connects to a daemon.
-        adapter = (ROOT / "tools/docker.sh").read_text()
+        adapter = (ROOT / "tools/terminal.sh").read_text() + (ROOT / "tools/docker.sh").read_text()
         with tempfile.TemporaryDirectory() as tmp:
             home = Path(tmp) / "client"
             home.mkdir(mode=0o700)
@@ -172,7 +242,7 @@ esac
 
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp)
-            with patch("builtins.input", side_effect=["", "test1", "1"]), patch.object(
+            with patch("builtins.input", side_effect=["", "1", "2", "test1", "1"]), patch.object(
                 prompts, "secret", return_value=URL
             ), contextlib.redirect_stdout(io.StringIO()) as screen:
                 docker_ui.prepare(path, "install")
@@ -313,7 +383,7 @@ class Client(unittest.TestCase):
         self.replace(prompts, "secret", lambda p: next(it))
 
     def start(self):
-        self.answers("A", "1", URL, "n")
+        self.answers("1", URL, "2", "A", "", "n")
         node_menu.add_nodes()
         system.service("start")
 
@@ -333,7 +403,7 @@ class Client(unittest.TestCase):
 
     def test_wizard(self):
         installer.uninstall()
-        self.answers("12345", "y", "y", "first", "1", URL, "n", "y", "y", "y")
+        self.answers("12345", "y", "y", "1", URL + "#first", "", "n", "y", "y", "y")
         operations.setup()
         r = dashboard.status()
         self.assertEqual(
@@ -346,7 +416,7 @@ class Client(unittest.TestCase):
 
     def test_backup_node(self):
         self.start()
-        self.answers("A", "B", "1", URL.replace("demo", "other"), "n")
+        self.answers("1", URL.replace("demo", "other"), "2", "A", "B", "", "n")
         node_menu.add_nodes()
         self.answers("2", "3", "Japan")
         node_menu.nodes_menu()
@@ -359,7 +429,7 @@ class Client(unittest.TestCase):
 
     def test_switch(self):
         self.start()
-        self.answers("B", "1", URL.replace("demo", "other"), "n")
+        self.answers("1", URL.replace("demo", "other") + "#B", "", "n")
         node_menu.add_nodes()
         self.answers("2", "1", "y")
         node_menu.nodes_menu()
@@ -368,11 +438,11 @@ class Client(unittest.TestCase):
 
     def test_edit_and_cancel(self):
         self.start()
-        self.answers("1", "2", "y", "1", "0")
+        self.answers("1", "2", "y", "1", "0", "0")
         with self.assertRaises(common.Cancel):
             node_menu.nodes_menu()
         self.assertEqual(self.resets, ["start"])
-        self.answers("1", "2", "y", "1", URL.replace("demo", "new"))
+        self.answers("1", "2", "y", "1", URL.replace("demo", "new"), "1")
         node_menu.nodes_menu()
         self.assertEqual(storage.readstate()["nodes"]["A"]["server"], "new.example")
 
@@ -526,7 +596,7 @@ class Client(unittest.TestCase):
 
     def test_menu_entries(self):
         dashboard.panel(dashboard.status())
-        self.assertIn("12 订阅文件", self.out.getvalue())
+        self.assertIn("12. 订阅文件", self.out.getvalue())
         self.assertLessEqual(len(self.out.getvalue().splitlines()), 23)
 
     def test_uninstalled_menu(self):

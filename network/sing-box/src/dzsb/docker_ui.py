@@ -8,16 +8,25 @@ from dzsb import common, config, node_menu, nodes, prompts, storage
 
 
 def edit(state, action):
-    if action in ("install", "port"):
-        old = state["port"]
-        port = prompts.field(f"Mixed 端口 [{old}]，0 取消：", config.port, str(old))
-        state = dict(state, port=port)
-        if action == "port":
-            return state
-    if action in ("install", "add"):
-        common.req(len(state["nodes"]) < nodes.LIMIT, "节点已达上限。")
-        name = node_menu.new_alias(state["nodes"])
-        return nodes.merge(state, {name: node_menu.node_input()})
+    if action in ("install", "port", "add"):
+        while True:
+            if action != "add":
+                old = state["port"]
+                if action == "install":
+                    prompts.heading("【3/6】设置代理端口")
+                print("HTTP 与 SOCKS5 共用此端口，范围 1024–65535。")
+                port = prompts.field(f"Mixed 端口 [{old}]，回车使用默认值，0 返回：", config.port, str(old))
+                state = dict(state, port=port)
+                if action == "port":
+                    return state
+                prompts.heading("【4/6】添加代理节点")
+            common.req(len(state["nodes"]) < nodes.LIMIT, "节点已达上限。")
+            try:
+                name, node = node_menu.node_input(state["nodes"])
+                return nodes.merge(state, {name: node})
+            except common.Cancel:
+                if action != "install":
+                    raise
 
     common.req(action == "nodes", "无效操作。")
     names = list(state["nodes"])
@@ -25,11 +34,12 @@ def edit(state, action):
         current = " [当前]" if name == state["selected"] else ""
         print(i, name, node_menu.protocol(state["nodes"][name]) + current)
     name = names[prompts.number(len(names)) - 1]
-    choice = prompts.choose("1 切换 / 2 重填配置 / 3 重命名 / 4 删除", "1234")
+    choice = prompts.choose("节点操作", ("切换", "重填配置", "重命名", "删除"))
     if choice == "1":
         return nodes.select(state, name)
     if choice == "2":
-        return nodes.merge(state, {name: node_menu.node_input()}, replace=True)
+        _, node = node_menu.node_input(state["nodes"], replace=name)
+        return nodes.merge(state, {name: node}, replace=True)
     if choice == "3":
         return nodes.rename(state, name, node_menu.new_alias(state["nodes"]))
     common.req(name != state["selected"], "请先选中另一个节点再删除。")

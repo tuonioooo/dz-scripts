@@ -82,7 +82,8 @@ def colors():
 
 
 def paint(s, key):
-    c = {"accent": "96", "ok": "92", "warn": "93", "bad": "91", "dim": "90", "txt": "0"}[key]
+    c = {"accent": "96", "ok": "92", "warn": "93", "bad": "91", "dim": "90",
+         "txt": "0", "number": "94", "prompt": "1;96"}[key]
     return "\x1b[" + c + "m" + s + "\x1b[0m" if colors() else s
 
 

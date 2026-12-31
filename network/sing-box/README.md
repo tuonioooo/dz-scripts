@@ -1,4 +1,4 @@
-# sing-box Linux 客户端管理脚本 · v2.2.0
+# sing-box Linux 客户端管理脚本 · v2.3.0
 
 通过 SSH 在 Linux 无头服务器上管理 sing-box 客户端。只需下载一个 [dz-singbox.sh](https://raw.githubusercontent.com/tuonioooo/dz-scripts/main/network/sing-box/dz-singbox.sh)，无需手工构建。请先准备可用的远端节点。支持 VLESS、VMess AEAD（alterId 为 0）、TCP、WebSocket 和普通 TLS，暂不支持 REALITY、Vision 和 gRPC。
 
@@ -22,7 +22,7 @@
 ```bash
 curl --fail --location --progress-bar -o dz-singbox.sh \
   https://raw.githubusercontent.com/tuonioooo/dz-scripts/main/network/sing-box/dz-singbox.sh &&
-  echo '8a988e634c209769d1cf48f0837794ab86953efecb93638a5064183653b3dda5  dz-singbox.sh' | sha256sum -c -
+  echo '4cc3ad5995bfae6c7e5e08257668d02759e5a2e792b765f7428c3f289073038d  dz-singbox.sh' | sha256sum -c -
 ```
 
 ### 方式二　wget 单文件下载
@@ -30,7 +30,7 @@ curl --fail --location --progress-bar -o dz-singbox.sh \
 ```bash
 wget -O dz-singbox.sh \
   https://raw.githubusercontent.com/tuonioooo/dz-scripts/main/network/sing-box/dz-singbox.sh &&
-  echo '8a988e634c209769d1cf48f0837794ab86953efecb93638a5064183653b3dda5  dz-singbox.sh' | sha256sum -c -
+  echo '4cc3ad5995bfae6c7e5e08257668d02759e5a2e792b765f7428c3f289073038d  dz-singbox.sh' | sha256sum -c -
 ```
 
 ### 方式三　Git 克隆主分支
@@ -38,7 +38,7 @@ wget -O dz-singbox.sh \
 ```bash
 git clone --branch main --single-branch https://github.com/tuonioooo/dz-scripts.git &&
   cd dz-scripts/network/sing-box &&
-  echo '8a988e634c209769d1cf48f0837794ab86953efecb93638a5064183653b3dda5  dz-singbox.sh' | sha256sum -c -
+  echo '4cc3ad5995bfae6c7e5e08257668d02759e5a2e792b765f7428c3f289073038d  dz-singbox.sh' | sha256sum -c -
 ```
 
 看到 `dz-singbox.sh: OK` 后，再在同一目录启动安装向导。下载或校验失败时请停止，不要运行脚本。刷新 [main 最新说明](https://github.com/tuonioooo/dz-scripts/blob/main/network/sing-box/README.md) 后重新复制整段命令，避免混用不同版本的文件和摘要。合并不会自动更新先前已下载的文件。
