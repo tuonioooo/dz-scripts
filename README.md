@@ -20,7 +20,7 @@
 
 | 脚本 | 功能 | 状态 |
 | --- | --- | --- |
-| [sing-box 客户端管理脚本](network/sing-box/) | Linux 无头客户端、节点和服务管理，单文件支持原生及 Docker 部署 | 2.2.0 开发版，2.1.0 已通过 Ubuntu 24.04 amd64 虚拟机验收 |
+| [sing-box 客户端管理脚本](network/sing-box/) | [原生 systemd 安装](network/sing-box/docs/native.md) · [Docker 与 1Panel 安装](network/sing-box/docs/docker.md) | 2.2.0 已通过 [Ubuntu 24.04 Docker 验收](https://github.com/tuonioooo/dz-scripts/actions/runs/52955990227) |
 
 每个脚本独立目录存放，包含脚本文件与 `README.md` 使用指南。仓库维护规范见 [AGENTS.md](AGENTS.md)。
 
