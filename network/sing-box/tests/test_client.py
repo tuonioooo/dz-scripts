@@ -45,6 +45,162 @@ from dzsb.tun import probe, recovery, trial
 URL = "vless://00000000-0000-4000-8000-000000000001@demo.example:443?security=tls&type=tcp"
 
 
+class DockerConfig(unittest.TestCase):
+    def test_installed_manager_tracks_its_own_backend(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for backend, hint in [("dz-sb-docker", "1panel-network"), ("dz-sb-client", "systemd")]:
+                folder = Path(tmp) / backend
+                folder.mkdir()
+                manager = folder / "manager"
+                manager.write_text(SCRIPT.read_text().replace("=/opt/dz-sb-", f"={tmp}/dz-sb-"))
+                manager.chmod(0o700)
+                out = subprocess.check_output(["./manager", "--help"], cwd=folder, text=True)
+                self.assertIn(hint, out)
+
+    def test_docker_files_and_recovery(self):
+        # Source just the host adapter. All paths are disposable, the Docker command
+        # is a shell function, and the mock never connects to a daemon.
+        adapter = (ROOT / "tools/docker.sh").read_text()
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp) / "client"
+            home.mkdir(mode=0o700)
+            prefix = adapter.replace("/opt/", tmp + "/")
+            prefix += """
+set -eu
+umask 077
+home=$1
+admin=$(id -u)
+project=dzsb-12345678901234567890123456789012
+core=sample
+py311=local
+py312=other
+docker() {
+    case "$1" in
+        ps) echo container ;;
+        inspect) case "$3" in *Labels*) echo "${OWNER:-$project}" ;; *) echo running ;; esac ;;
+        network) echo bridge ;;
+        compose)
+            echo compose >> "$home/operations"
+            [ "$(cat "$home/current/port")" != 18080 ] ;;
+        run) echo run >> "$home/operations" ;;
+        *) exit 42 ;;
+    esac
+}
+"""
+            def execute(body, success=True, answer=None):
+                r = subprocess.run(["sh", "-c", prefix + body, "test", str(home)],
+                                   input=answer, capture_output=True, text=True)
+                self.assertEqual(r.returncode == 0, success, r.stderr)
+                return r.stderr
+
+            # A setgid /opt propagates its special mode bit to new directories.
+            Path(tmp).chmod(0o2700)
+            execute("""
+begin_stage
+test "$(stat -c %a "$stage")" = 700
+test "$(stat -c %a "$stage/current")" = 700
+""")
+            execute("""
+echo "$project" > "$home/owner"
+echo local > "$home/image"
+touch "$home/manager"
+compose_file > "$home/docker-compose.yml"
+mkdir "$home/previous"
+cd "$home/previous"
+touch state summary config.json
+echo 10808 > port
+""")
+            execute("owned_docker", False)
+            execute("recover_docker")
+            self.assertEqual((home / "operations").read_text(), "compose\nrun\n")
+            execute("OWNER=other; owned_docker", False)
+            execute("owned_docker")
+            current = home / "current"
+            failed = execute("""
+edit_stage() {
+    echo new > "$stage/current/config.json"
+    echo 18080 > "$stage/current/port"
+    echo changed > "$stage/current/summary"
+}
+docker_action port
+""", False, "APPLY\n")
+            self.assertIn("已恢复旧配置和容器", failed)
+            self.assertEqual((current / "port").read_text().strip(), "10808")
+            self.assertEqual((home / "operations").read_text(), "compose\nrun\ncompose\ncompose\nrun\n")
+            self.assertFalse((home / "previous").exists())
+            self.assertFalse(list(Path(tmp).glob(".dz-sb-stage.*")))
+            (current / "unmanaged").touch()
+            execute("owned_docker", False)
+            (current / "unmanaged").unlink()
+            current.rename(home / "outside")
+            current.symlink_to(home / "outside")
+            execute("owned_docker", False)
+            self.assertTrue((current / "config.json").is_file())
+
+    def test_docker_preflight_only_lists_supported_local_images(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            fake = Path(tmp) / "docker"
+            fake.write_text("""#!/bin/sh
+case "$1 $2" in
+    'info '*|'compose version') exit 0 ;;
+    'network inspect') echo "${DRIVER:-bridge}" ;;
+    'image inspect') [ "$3" = python:3.11.12-slim-bookworm ] ;;
+    *) exit 42 ;;
+esac
+""")
+            fake.chmod(0o700)
+            env = dict(os.environ, PATH=tmp + ":/usr/bin:/bin")
+            cmd = ["bash", str(SCRIPT), "--docker", "--check"]
+            result = subprocess.run(cmd, env=env, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("python:3.11.12-slim-bookworm", result.stdout)
+            self.assertNotIn("python:3.12.10-slim-bookworm", result.stdout)
+            result = subprocess.run(cmd, env=dict(env, DRIVER="host"), capture_output=True)
+            self.assertNotEqual(result.returncode, 0)
+
+    def test_shell_deployment_choice(self):
+        def run(*args):
+            return subprocess.run(["sh", str(SCRIPT), *args], capture_output=True, text=True)
+
+        self.assertIn("1panel-network", run("--docker", "--help").stdout)
+        self.assertIn("systemd", run("--native", "--help").stdout)
+        self.assertEqual(run("--docker", "--version").stdout.strip(), context.VERSION)
+        self.assertNotEqual(run("--docker", "--local").returncode, 0)
+
+    def test_prepare_docker_install_and_edit(self):
+        from dzsb import docker_ui
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp)
+            with patch("builtins.input", side_effect=["", "test1", "1"]), patch.object(
+                prompts, "secret", return_value=URL
+            ), contextlib.redirect_stdout(io.StringIO()) as screen:
+                docker_ui.prepare(path, "install")
+            self.assertNotIn("demo.example", screen.getvalue())
+            self.assertNotIn("00000000", screen.getvalue())
+            state = json.loads((path / "state").read_text())
+            self.assertEqual(state["selected"], "test1")
+            self.assertEqual(state["nodes"]["test1"], protocols.parse_link(URL))
+            with patch("builtins.input", return_value="18080"), contextlib.redirect_stdout(screen):
+                docker_ui.prepare(path, "port")
+            core = json.loads((path / "config.json").read_text())
+            self.assertEqual(core["inbounds"][0]["listen_port"], 18080)
+            self.assertEqual(core["outbounds"][0]["server"], "demo.example")
+            self.assertEqual((path / "state").stat().st_mode & 0o777, 0o600)
+            self.assertNotIn("demo.example", (path / "summary").read_text())
+
+    def test_shared_listener_is_opt_in(self):
+        state = config.empty()
+        self.assertEqual(config.render(state)["inbounds"][0]["listen"], "127.0.0.1")
+        shared = config.render(state, docker=True)
+        self.assertEqual(shared["inbounds"], [
+            dict(type="mixed", tag="local", listen="0.0.0.0", listen_port=10808)
+        ])
+        self.assertEqual(shared["route"]["rules"], [{"action": "reject"}])
+        with self.assertRaisesRegex(ValueError, "TUN"):
+            config.render(dict(state, mode="global"), docker=True)
+
+
 class PortPreflight(unittest.TestCase):
     """Use real Linux TCP sockets, independently of the systemd test doubles."""
 

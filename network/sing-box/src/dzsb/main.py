@@ -14,6 +14,10 @@ def main():
     os.umask(0o077)
     os.environ["LC_ALL"] = "C"
     args = sys.argv[1:]
+    if len(args) == 2 and args[0] == "--container-edit":
+        from dzsb import docker_ui
+
+        return docker_ui.run(args[1])
     if args == ["--version"]:
         print(context.VERSION)
         return
@@ -37,7 +41,8 @@ def main():
         )
         return
     if args in (["--help"], ["-h"]):
-        print(f"""Debian / Ubuntu · systemd · amd64 / arm64 · Python 3.9+
+        print(f"""原生部署 --native · Debian / Ubuntu · systemd · amd64 / arm64 · Python 3.9+
+Docker 部署  sudo bash dz-singbox.sh --docker --help
 首次安装或从本地新版脚本升级管理器   sudo bash dz-singbox.sh
 交互管理   sudo {str(context.paths.root / "manager")}
 SSH 下使用 TUN   sudo --preserve-env=SSH_CONNECTION {str(context.paths.root / "manager")}

@@ -1,7 +1,8 @@
 #!/bin/sh
 """:"
+# BOOTSTRAP
 if [ ! -x /usr/bin/python3 ]; then
-    echo '需要 /usr/bin/python3 (>= 3.9)，请先安装 python3。' >&2
+    echo '原生部署需要 /usr/bin/python3 (>= 3.9)，Docker 部署请使用 --docker。' >&2
     exit 1
 fi
 exec /usr/bin/python3 -I -X utf8 "$0" "$@"
