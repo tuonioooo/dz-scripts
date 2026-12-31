@@ -30,9 +30,13 @@ item() {
     fi
 }
 
-read_choice() {
+choice_prompt() {
     ui_text '1;96' "请选择${1:+ [$1]}："
-    read -r choice || exit 2
+}
+
+read_choice() {
+    choice_prompt "${1-}"
+    read -r choice || exit 130
     choice=${choice:-${1-}}
 }
 

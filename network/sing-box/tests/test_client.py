@@ -6,6 +6,7 @@ import hashlib
 import io
 import json
 import os
+import pty
 import runpy
 import socket
 import subprocess
@@ -55,6 +56,13 @@ def vmess(**overrides):
 
 
 class ImportFlow(unittest.TestCase):
+    def test_sensitive_remarks_never_become_suggested_names(self):
+        for name, extra in (("private-token", {"path": "/private-token"}),
+                            ("privateHost", {"host": "privateHost"}),
+                            ("00000000", {})):
+            node, remark = protocols.parse_named_link(vmess(ps=name, **extra))
+            self.assertEqual(node_menu.suggested_name(remark, node, {"VMESS": node}), "VMESS-2")
+
     def test_bad_link_then_retry_and_rename_without_resetting_port(self):
         from dzsb import docker_ui
 
@@ -91,6 +99,23 @@ class ImportFlow(unittest.TestCase):
 
 
 class DockerConfig(unittest.TestCase):
+    def test_color_and_plain_tty(self):
+        for disabled in (False, True):
+            env = dict(os.environ, TERM="xterm-256color")
+            env.pop("NO_COLOR", None)
+            if disabled:
+                env["NO_COLOR"] = "1"
+            for cmd in (["sh", str(SCRIPT), "--native", "--preview"],
+                        ["sh", str(SCRIPT), "--docker", "--preview"]):
+                master, slave = pty.openpty()
+                try:
+                    subprocess.run(cmd, stdout=slave, env=env, check=True, timeout=5)
+                    buf = os.read(master, 4096)
+                    self.assertEqual(b"\x1b[" in buf, not disabled, cmd)
+                finally:
+                    os.close(slave)
+                    os.close(master)
+
     def test_image_menu_retries_and_selects_available_default(self):
         shell = SCRIPT.read_text().split('""":"', 1)[1].split("# POSIX bootstrap", 1)[0]
         shell += """
@@ -115,6 +140,9 @@ echo "selected=$selected"
             self.assertIn("默认，回车即可", r.stdout)
             self.assertIn("selected=python:" + version, r.stdout)
             self.assertNotIn("\x1b", r.stdout)
+        eof = subprocess.run(["sh", "-c", shell], input="", text=True, capture_output=True,
+                             env=dict(os.environ, BOTH="yes"), timeout=5)
+        self.assertEqual(eof.returncode, 130)
 
     def test_installed_manager_tracks_its_own_backend(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -463,6 +491,18 @@ class Client(unittest.TestCase):
             "",
         )
         self.assertEqual(node_menu.manual()["transport"]["path"], "/ws")
+
+    def test_back_on_second_node_can_save_first(self):
+        self.answers("", URL + "#first", "", "y", "0", "1")
+        node_menu.add_nodes()
+        self.assertEqual(list(storage.readstate()["nodes"]), ["first"])
+
+    def test_manual_back_keeps_previous_fields(self):
+        self.answers("2", "demo.example", "443", "00000000-0000-4000-8000-000000000001",
+                     "1", "0", "2", "1", "y", "")
+        node = node_menu.manual()
+        self.assertEqual(node["security"], "aes-128-gcm")
+        self.assertEqual(node["server"], "demo.example")
 
     def test_bad_link(self):
         with self.assertRaisesRegex(ValueError, "fp"):

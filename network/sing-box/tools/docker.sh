@@ -15,19 +15,32 @@ images() {
         fi
     done
     [ -n "$first" ] || fail "请先在 1Panel 准备 $py311 或 $py312。"
+    image_options
+}
+
+image_options() {
     recommended=1
     if [ -n "$second" ]; then recommended=2; fi
     item 1 "$first" "$recommended"
     if [ -n "$second" ]; then item 2 "$second" "$recommended"; fi
 }
 
-choose_image() {
+image_menu() {
     title "${1-}选择 Python 运行环境"
     echo "只列出本机镜像。宿主机无需 Python。"
     echo "临时管理容器用完即删除，代理继续独立运行。"
     echo
-    images
+    if [ "${3-}" = preview ]; then
+        first=$py311; second=$py312
+        image_options
+    else
+        images
+    fi
     item 0 "${2:-返回上一步}"
+}
+
+choose_image() {
+    image_menu "${1-}" "${2-}"
     while :; do
         read_choice "$recommended"
         case "$choice" in

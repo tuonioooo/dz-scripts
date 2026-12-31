@@ -34,7 +34,7 @@ def edit(state, action):
         current = " [当前]" if name == state["selected"] else ""
         print(i, name, node_menu.protocol(state["nodes"][name]) + current)
     name = names[prompts.number(len(names)) - 1]
-    choice = prompts.choose("节点操作", ("切换", "重填配置", "重命名", "删除"))
+    choice = prompts.choose("节点操作", ("切换", "重填配置", "重命名", "删除"), back="返回主菜单")
     if choice == "1":
         return nodes.select(state, name)
     if choice == "2":
@@ -64,5 +64,7 @@ def run(action):
     common.req(sys.stdin.isatty(), "请在交互终端编辑。")
     try:
         prepare(Path("/edit"), action)
-    except (common.Cancel, EOFError):
+    except common.Cancel:
         raise SystemExit(2) from None
+    except EOFError:
+        raise SystemExit(130) from None

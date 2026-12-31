@@ -20,13 +20,19 @@ case ${1-} in
         elif [ "$#" = 0 ] && [ -t 0 ]; then
             from_menu=yes
             deployment_menu
-        elif [ ! -x /usr/bin/python3 ] && { [ "${1-}" = --help ] || [ "${1-}" = --check ]; }; then
+        elif [ ! -x /usr/bin/python3 ] && { [ "${1-}" = --help ] || [ "${1-}" = --check ] || [ "${1-}" = --preview ]; }; then
             mode=docker
         fi ;;
 esac
 if [ "$mode" = docker ]; then
     case ${1-} in
-        --help|-h|--preview)
+        --preview)
+            echo "DZ / SING-BOX v$release · Docker · 1panel-network（示例，未检测本机）"
+            image_menu "【2/6】" "返回部署方式" preview
+            choice_prompt "$recommended"
+            echo
+            exit 0 ;;
+        --help|-h)
             echo "DZ / SING-BOX v$release · Docker Compose · 外部桥接网络 1panel-network"
             echo "sudo bash dz-singbox.sh --docker  安装或管理"
             echo "sudo $home/manager  --status / --start / --stop / --restart / --test"

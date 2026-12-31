@@ -33,53 +33,74 @@ def protocol(n):
 
 
 def manual():
-    kind = {"1": "vless", "2": "vmess"}[prompts.choose("协议", ("VLESS", "VMess"))]
-    f = dict(
-        type=kind,
-        server=prompts.field("节点主机（隐藏）：", protocols.validate_server, hidden=True),
-        server_port=prompts.field(
-            "节点端口：", lambda v: protocols.number_in_range(v, 1, 65535, "端口范围 1–65535。")
-        ),
-    )
+    print("每一步输入 0 返回上一项，隐藏字段不会回显。")
+    fields = {}
 
-    def ident(v):
-        return protocols.manual_node(dict(f, uuid=v))["uuid"]
+    def read(key):
+        if key == "type":
+            return {"1": "vless", "2": "vmess"}[prompts.choose("协议", ("VLESS", "VMess"))]
+        if key == "server":
+            return prompts.field("节点主机（隐藏）：", protocols.validate_server, hidden=True)
+        if key == "server_port":
+            return prompts.field("节点端口：", lambda v: protocols.number_in_range(
+                v, 1, 65535, "端口范围 1–65535。"))
+        if key == "uuid":
+            return prompts.field("UUID（隐藏）：", lambda v: protocols.manual_node(
+                dict(fields, uuid=v))["uuid"], hidden=True)
+        if key == "security":
+            choice = prompts.choose("加密", ("auto", "AES-GCM", "ChaCha20"), "1")
+            return {"1": "auto", "2": "aes-128-gcm", "3": "chacha20-poly1305"}[choice]
+        if key == "transport":
+            return "ws" if prompts.choose("传输", ("TCP", "WebSocket"), "1") == "2" else "tcp"
+        if key == "tls":
+            return prompts.yes("启用 TLS 并校验证书？", True)
+        prompt = {"path": "WS 路径（隐藏，默认 /）：", "host": "WS Host（隐藏，可空）：",
+                  "server_name": "SNI（隐藏，可空）："}[key]
 
-    f["uuid"] = prompts.field("UUID（隐藏）：", ident, hidden=True)
-    if kind == "vmess":
-        f["security"] = {"1": "auto", "2": "aes-128-gcm", "3": "chacha20-poly1305"}[
-            prompts.choose("加密", ("auto", "AES-GCM", "ChaCha20"), "1")
-        ]
-    f["transport"] = (
-        "ws" if prompts.choose("传输", ("TCP", "WebSocket"), "1") == "2" else "tcp"
-    )
+        def check(value):
+            if value:
+                protocols.manual_node(dict(fields, **{key: value}))
+            return value
 
-    def optional(key, prompt, default=""):
-        def check(v):
-            if v:
-                protocols.manual_node(dict(f, **{key: v}))
-            return v
+        return prompts.field(prompt, check, "/" if key == "path" else "", True)
 
-        v = prompts.field(prompt, check, default, True)
-        if v:
-            f[key] = v
-
-    if f["transport"] == "ws":
-        optional("path", "WS 路径（隐藏，默认 /）：", "/")
-        optional("host", "WS Host（隐藏，可空）：")
-    f["tls"] = prompts.yes("启用 TLS 证书校验？", True)
-    if f["tls"]:
-        optional("server_name", "SNI（隐藏，可空）：")
-    else:
-        common.note("warn", "未启用 TLS，请确认与服务端配置一致。")
-    return protocols.manual_node(f)
+    # Recompute the remaining steps after a change of protocol, transport or TLS.
+    history = []
+    while True:
+        steps = ["type", "server", "server_port", "uuid"]
+        if fields.get("type") == "vmess":
+            steps.append("security")
+        steps.append("transport")
+        if fields.get("transport") == "ws":
+            steps.extend(["path", "host"])
+        steps.append("tls")
+        if fields.get("tls"):
+            steps.append("server_name")
+        if len(history) == len(steps):
+            if not fields["tls"]:
+                common.note("warn", "未启用 TLS，请确认与服务端配置一致。")
+            return protocols.manual_node(fields)
+        key = steps[len(history)]
+        try:
+            value = read(key)
+        except common.Cancel:
+            if not history:
+                raise
+            fields.pop(history.pop(), None)
+            continue
+        if value != "":
+            fields[key] = value
+        history.append(key)
 
 
 def suggested_name(remark, node, existing):
     # Never derive a public label from a server, UUID or URL.
     name = re.sub(r"\s+", "_", remark.strip())
+    transport = node.get("transport", {})
+    private = [node["server"], node["uuid"], node.get("tls", {}).get("server_name", ""),
+               transport.get("headers", {}).get("Host", ""), transport.get("path", "")]
     if (not re.fullmatch(r"[\w-]{1,20}", name) or name == "0"
-            or name.lower() in (node["server"].lower(), node.get("tls", {}).get("server_name", "").lower())
+            or any(name.casefold() in field.casefold() for field in private)
             or re.fullmatch(r"[0-9a-fA-F]{12,}", name)):
         name = node["type"].upper()
     result = name
@@ -155,10 +176,18 @@ def node_input(existing, replace=None):
 def add_nodes():
     before = changes.local_state()
     s = before
-    print("输入 0 取消。敏感字段不回显，别名将公开显示在菜单上。")
     while True:
         common.req(len(s["nodes"]) < nodes.LIMIT, "节点已达 64 个。")
-        name, obj = node_input(s["nodes"])
+        try:
+            name, obj = node_input(s["nodes"])
+        except common.Cancel:
+            if s is before:
+                raise
+            action = prompts.choose("还有已确认的节点未保存", ("保存已确认节点", "继续添加"),
+                                    back="放弃本批并返回主菜单")
+            if action == "1":
+                break
+            continue
         s = nodes.merge(s, {name: obj})
         print("待保存", name, protocol(obj))
         if len(s["nodes"]) == nodes.LIMIT or not prompts.yes("继续添加并一次保存？"):
@@ -186,7 +215,7 @@ def nodes_menu():
     if s["mode"] != "local":
         common.note("warn", "TUN 运行时仅可查看，修改前请切回本地模式。")
         return
-    k = prompts.choose("节点操作", ("切换", "重填配置", "重命名", "删除", "测试当前节点"))
+    k = prompts.choose("节点操作", ("切换", "重填配置", "重命名", "删除", "测试当前节点"), back="返回主菜单")
     if k == "5":
         common.req(n == s["selected"], "仅测试正在使用的节点，请先切换。")
         if prompts.yes("通过当前节点访问 https://example.com/？"):

@@ -5,7 +5,6 @@ import os
 import shutil
 import subprocess
 import sys
-import unicodedata
 from pathlib import Path
 
 
@@ -47,26 +46,6 @@ def run(*args, check=True, timeout=18):
             f"{tool} 执行失败（退出码 {r.returncode}）。" + hint.get(tool, "请检查依赖和权限。")
         )
     return r
-
-
-def width(s):
-    return sum(
-        2 if unicodedata.east_asian_width(c) in ("W", "F") else 1
-        for c in s
-        if not unicodedata.combining(c)
-    )
-
-
-def clip(s, n):
-    s = "".join(c for c in s if c.isprintable())
-    if width(s) <= n:
-        return s
-    v = ""
-    for c in s:
-        if width(v + c + "~") > n:
-            break
-        v += c
-    return v + "~"
 
 
 def cols():
